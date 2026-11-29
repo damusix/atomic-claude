@@ -31,7 +31,7 @@ func buildRealmFixture(t *testing.T, memberNames []string) (realmRoot, claudeMD 
 	realmRoot = t.TempDir()
 	claudeMD = filepath.Join(realmRoot, "CLAUDE.md")
 
-	wikiIndexPath := filepath.Join(realmRoot, "wiki", "index.md")
+	wikiIndexPath := filepath.Join(realmRoot, "index.md")
 	writeRealmCLAUDEMD(t, claudeMD, wikiIndexPath)
 
 	var scanBlock strings.Builder
@@ -254,7 +254,7 @@ func TestRunCodeRealm_Search_GroupedByKey(t *testing.T) {
 func TestRunCodeRealm_PartialFailure_MissingDB(t *testing.T) {
 	realmRoot, claudeMD := buildRealmFixture(t, []string{"alpha", "beta"})
 
-	cfg, err := realm.SeedConfig(realmRoot, filepath.Join(realmRoot, "wiki", "index.md"))
+	cfg, err := realm.SeedConfig(realmRoot, filepath.Join(realmRoot, "index.md"))
 	if err != nil || cfg == nil {
 		t.Fatalf("seed failed: %v", err)
 	}
@@ -499,7 +499,7 @@ func TestRunCodeRealm_MemberIndex_NoWriteIntoMemberDir(t *testing.T) {
 	alphaCWD := filepath.Join(realmRoot, "repos", "alpha")
 
 	// Without code.toml the resolver cannot match the member.
-	wikiIndexPath := filepath.Join(realmRoot, "wiki", "index.md")
+	wikiIndexPath := filepath.Join(realmRoot, "index.md")
 	if _, err := realm.SeedConfig(realmRoot, wikiIndexPath); err != nil {
 		t.Fatalf("SeedConfig: %v", err)
 	}

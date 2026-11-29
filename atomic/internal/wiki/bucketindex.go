@@ -459,10 +459,6 @@ func IndexDir(dir string, check bool) (IndexResult, error) {
 // RebuildBucketTree indexes bucketDir and every walkable directory under it,
 // summing counts; each failing directory adds one error and the walk goes on.
 func RebuildBucketTree(bucketDir string) (TopicCounts, []error) {
-	return rebuildBucketTree(bucketDir, "")
-}
-
-func rebuildBucketTree(bucketDir, protectedDir string) (TopicCounts, []error) {
 	var total TopicCounts
 	var errs []error
 
@@ -474,14 +470,12 @@ func rebuildBucketTree(bucketDir, protectedDir string) (TopicCounts, []error) {
 			return
 		}
 
-		if protectedDir == "" || filepath.Clean(dir) != protectedDir {
-			res, err := indexOneDir(dir, topics, false)
-			if err != nil {
-				errs = append(errs, err)
-			}
-			total.Indexed += res.Indexed
-			total.Unindexed += res.Unindexed
+		res, err := indexOneDir(dir, topics, false)
+		if err != nil {
+			errs = append(errs, err)
 		}
+		total.Indexed += res.Indexed
+		total.Unindexed += res.Unindexed
 
 		for _, t := range topics {
 			if t.Dir {
@@ -494,9 +488,7 @@ func rebuildBucketTree(bucketDir, protectedDir string) (TopicCounts, []error) {
 	return total, errs
 }
 
-// renderBucketList renders one OKF §6 line per bucket, name-sorted, linked relative to
-// wikiDir as `atomic wiki linkify` does; a missing bucket directory renders "(missing)".
-func renderBucketList(wikiDir string, entries []BucketEntry) string {
+func renderBucketList(root string, entries []BucketEntry) string {
 	sorted := make([]BucketEntry, len(entries))
 	copy(sorted, entries)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
@@ -511,7 +503,7 @@ func renderBucketList(wikiDir string, entries []BucketEntry) string {
 				sb.WriteString("\n")
 			}
 
-			link, err := filepath.Rel(wikiDir, e.Path)
+			link, err := filepath.Rel(root, e.Path)
 			if err != nil {
 				link = e.Path
 			}
@@ -539,32 +531,24 @@ func renderBucketList(wikiDir string, entries []BucketEntry) string {
 	return sb.String()
 }
 
-// rebuildRealmBucketList splices the realm `<wiki-bucket-list>` region. Zero
-// entries splices nothing, rather than an empty "## Buckets". It is separate
-// from RebuildAllBucketIndexes so a single-bucket rebuild can refresh the realm
-// list without re-walking every registered bucket.
-func rebuildRealmBucketList(wikiDir string, entries []BucketEntry) error {
-	if len(entries) == 0 {
+func rebuildRealmBucketList(root string, entries []BucketEntry) error {
+	indexPath := RealmIndexPath(root)
+	document, err := readRealmIndex(indexPath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	const tag = "wiki-bucket-list"
+	region, err := findRealmBlock(document, tag)
+	if err != nil {
+		return err
+	}
+	var content string
+	if len(entries) > 0 {
+		content = renderBucketList(root, entries)
+	} else if region.end == 0 {
 		return nil
 	}
-
-	indexPath := filepath.Join(wikiDir, "index.md")
-	if isBucketSymlink(indexPath) {
-		return nil
-	}
-
-	var document string
-	if data, readErr := os.ReadFile(indexPath); readErr == nil {
-		document = string(data)
-	} else if !os.IsNotExist(readErr) {
-		return fmt.Errorf("read %s: %w", indexPath, readErr)
-	}
-
-	content := renderBucketList(wikiDir, entries)
-	newDocument, spliceErr := spliceManagedRegion(document, managedRegion{tag: "wiki-bucket-list", content: content})
-	if spliceErr != nil {
-		return fmt.Errorf("realm bucket list: %w", spliceErr)
-	}
+	newDocument := region.replace(document, renderManagedRegion(managedRegion{tag: tag, content: content}))
 	if newDocument == document {
 		return nil
 	}
@@ -572,45 +556,14 @@ func rebuildRealmBucketList(wikiDir string, entries []BucketEntry) error {
 	return writeFileAtomic(indexPath, []byte(newDocument))
 }
 
-// RebuildAllBucketIndexes rebuilds each bucket tree, then the realm list, and
-// returns counts by bucket name. Each failure adds one error without stopping the loop.
-func RebuildAllBucketIndexes(root, wikiDir string) (map[string]TopicCounts, []error) {
-	var err error
-	wikiDir, err = filepath.Abs(wikiDir)
-	if err != nil {
-		return nil, []error{err}
-	}
-	root, err = filepath.Abs(root)
-	if err != nil {
-		return nil, []error{err}
-	}
-	indexPath := filepath.Join(wikiDir, "index.md")
-	if isBucketSymlink(indexPath) {
-		return map[string]TopicCounts{}, nil
-	}
-
-	entries, err := readBucketEntries(indexPath)
-	if err != nil {
-		return nil, []error{fmt.Errorf("read bucket entries: %w", err)}
-	}
-
-	resolved := resolveBucketEntries(root, entries)
-
-	results, errs := rebuildBucketTrees(resolved, "")
-	if err := rebuildRealmBucketList(wikiDir, resolved); err != nil {
-		errs = append(errs, err)
-	}
-	return results, errs
-}
-
-func rebuildBucketTrees(entries []BucketEntry, protectedDir string) (map[string]TopicCounts, []error) {
+func rebuildBucketTrees(entries []BucketEntry) (map[string]TopicCounts, []error) {
 	results := map[string]TopicCounts{}
 	var errs []error
 	for _, e := range entries {
 		if !fileExists(e.Path) {
 			continue
 		}
-		counts, rebErrs := rebuildBucketTree(e.Path, protectedDir)
+		counts, rebErrs := RebuildBucketTree(e.Path)
 		results[e.Name] = counts
 		for _, rebErr := range rebErrs {
 			errs = append(errs, fmt.Errorf("bucket %q: %w", e.Name, rebErr))

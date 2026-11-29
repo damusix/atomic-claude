@@ -1,10 +1,5 @@
 package wiki
 
-// Registry primitives for `atomic wiki bucket`, covering two surfaces: the
-// machine-managed <wiki-buckets> block in wiki/index.md (idempotent splice,
-// mirroring <wiki-scan>) and the ## Capture surfaces section in the realm
-// steering file, whose heading is written once and gains a bullet per bucket.
-
 import (
 	"fmt"
 	"os"
@@ -14,95 +9,81 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/bundlespec"
 )
 
-const bucketsMarkerOpen = "<wiki-buckets"
 const bucketsMarkerClose = "</wiki-buckets>"
 
 const captureSurfacesHeading = "## Capture surfaces"
 
-// spliceBucketEntry registers a bucket in indexPath's <wiki-buckets> block,
-// creating the file or block when absent and preserving prior content. Adding
-// a name that is already registered is a no-op; any declined="true" attribute
-// is dropped, since the realm clearly is using buckets now.
-func spliceBucketEntry(indexPath, name, absPath string) error {
-	data, err := os.ReadFile(indexPath)
+func spliceBucketEntry(document, block string, start int, name, path string) string {
+	entry := fmt.Sprintf(`<bucket name=%q path=%q/>`, name, path)
+	if block == "" {
+		return ensureTrailingBlankLine(document) + "<wiki-buckets>\n" + entry + "\n" + bucketsMarkerClose + "\n"
+	}
+	openEnd := strings.IndexByte(block, '>') + 1
+	closeStart := strings.LastIndex(block, bucketsMarkerClose)
+	body := block[openEnd:closeStart]
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	open := strings.ReplaceAll(block[:openEnd], ` declined="true"`, "")
+	updated := open + body + entry + "\n" + block[closeStart:]
+	if start < 0 {
+		return ensureTrailingBlankLine(document) + updated + "\n"
+	}
+	return document[:start] + updated + document[start+len(block):]
+}
+
+func readRealmBucketRegistry(root string) (document, block string, start int, err error) {
+	indexPath := RealmIndexPath(root)
+	document, err = readRealmIndex(indexPath)
 	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("bucket registry: read %s: %w", indexPath, err)
+		return "", "", -1, err
 	}
-
-	var content string
-	if os.IsNotExist(err) || len(data) == 0 {
-		content = ""
-	} else {
-		content = string(data)
+	block, start, err = bucketRegistryBlock(document)
+	if err != nil {
+		return "", "", -1, fmt.Errorf("read %s: %w", indexPath, err)
 	}
-
-	newContent := rewriteBucketsBlock(content, name, absPath)
-	return writeFileAtomic(indexPath, []byte(newContent))
-}
-
-// rewriteBucketsBlock appends a fresh block whenever the existing one is
-// absent or malformed, rather than trying to repair it.
-func rewriteBucketsBlock(content, name, absPath string) string {
-	entry := fmt.Sprintf(`<bucket name=%q path=%q/>`, name, absPath)
-
-	openIdx := strings.Index(content, bucketsMarkerOpen)
-	if openIdx == -1 {
-		if content != "" && !strings.HasSuffix(content, "\n") {
-			content += "\n"
+	if block == "" {
+		scan, err := findRealmBlock(document, "wiki-scan")
+		if err != nil {
+			return "", "", -1, fmt.Errorf("read %s: %w", indexPath, err)
 		}
-		return content + "\n" + buildBucketsBlock([]string{entry})
+		if scan.end == 0 {
+			block, err = readLegacyRealmBucketRegistry(root)
+			return document, block, start, err
+		}
 	}
-
-	openTagEnd := strings.Index(content[openIdx:], ">")
-	if openTagEnd == -1 {
-		return content + "\n" + buildBucketsBlock([]string{entry})
-	}
-	openTagEnd += openIdx + 1
-
-	closeIdx := strings.Index(content[openTagEnd:], bucketsMarkerClose)
-	if closeIdx == -1 {
-		return content + "\n" + buildBucketsBlock([]string{entry})
-	}
-	blockBodyStart := openTagEnd
-	blockBodyEnd := openTagEnd + closeIdx
-	blockBody := content[blockBodyStart:blockBodyEnd]
-
-	blockEnd := blockBodyEnd + len(bucketsMarkerClose)
-
-	openTag := content[openIdx:openTagEnd]
-
-	if strings.Contains(blockBody, fmt.Sprintf(`name=%q`, name)) {
-		return content
-	}
-
-	newOpenTag := strings.ReplaceAll(openTag, ` declined="true"`, "")
-
-	newBody := blockBody
-	if !strings.HasSuffix(newBody, "\n") {
-		newBody += "\n"
-	}
-	newBody += entry + "\n"
-
-	before := content[:openIdx]
-	after := content[blockEnd:]
-
-	return before + newOpenTag + newBody + bucketsMarkerClose + after
+	return document, block, start, err
 }
 
-func buildBucketsBlock(entries []string) string {
-	var sb strings.Builder
-	sb.WriteString("<wiki-buckets>\n")
-	for _, e := range entries {
-		sb.WriteString(e)
-		sb.WriteString("\n")
+// ReadRealmBucketEntries returns local registrations with resolved paths.
+// Before the first scan, it can read an existing, unlinked legacy registry.
+func ReadRealmBucketEntries(root string) ([]BucketEntry, error) {
+	_, block, start, err := readRealmBucketRegistry(root)
+	if err != nil {
+		return nil, err
 	}
-	sb.WriteString(bucketsMarkerClose)
-	sb.WriteString("\n")
-	return sb.String()
+	if block != "" && start < 0 {
+		_, entries := usableLegacyBucketRegistry(root, block)
+		return entries, nil
+	}
+	return realmBucketEntries(root, resolveBucketEntries(root, parseBucketEntries(block))), nil
 }
 
-// readBucketEntries returns nil, no error, when the file or block is absent.
-func readBucketEntries(indexPath string) ([]bucketEntry, error) {
+// ReadRawRealmBucketEntries retains paths as written and identifies a legacy source.
+func ReadRawRealmBucketEntries(root string) (entries []BucketEntry, legacy bool, err error) {
+	_, block, start, err := readRealmBucketRegistry(root)
+	if err != nil {
+		return nil, false, err
+	}
+	legacy = block != "" && start < 0
+	if legacy {
+		block, _ = usableLegacyBucketRegistry(root, block)
+	}
+	return parseBucketEntries(block), legacy, nil
+}
+
+// ReadBucketEntries reads the registrations in the given index without resolving paths.
+func ReadBucketEntries(indexPath string) ([]BucketEntry, error) {
 	data, err := os.ReadFile(indexPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -110,7 +91,11 @@ func readBucketEntries(indexPath string) ([]bucketEntry, error) {
 		}
 		return nil, fmt.Errorf("bucket registry: read %s: %w", indexPath, err)
 	}
-	return parseBucketEntries(string(data)), nil
+	block, _, err := bucketRegistryBlock(string(data))
+	if err != nil {
+		return nil, fmt.Errorf("bucket registry: read %s: %w", indexPath, err)
+	}
+	return parseBucketEntries(block), nil
 }
 
 // BucketEntry is one parsed <bucket> tag. Exported for consumers such as
@@ -120,8 +105,7 @@ type BucketEntry struct {
 	Path string
 }
 
-// BucketView holds paths usable from a bound realm. It omits unlinked
-// registrations and therefore cannot regenerate the realm's bucket list.
+// BucketView holds the private and verified linked bucket paths of a bound realm.
 type BucketView struct {
 	Bound      bool
 	Private    []BucketEntry
@@ -144,60 +128,136 @@ func (v BucketView) entries() []BucketEntry {
 func resolveBucketEntries(root string, entries []BucketEntry) []BucketEntry {
 	resolved := entries[:0]
 	for _, e := range entries {
-		if !filepath.IsAbs(e.Path) {
-			rel := filepath.FromSlash(e.Path)
-			if !filepath.IsLocal(rel) {
-				continue
-			}
-			rel = filepath.Clean(rel)
-			link, info, err := firstSymlink(root, filepath.ToSlash(rel))
-			if link != "" || err != nil && !os.IsNotExist(err) || info != nil && !info.IsDir() {
-				continue
-			}
-			e.Path = filepath.Join(root, rel)
+		path := resolveBucketPath(root, e.Path)
+		if path == "" {
+			continue
 		}
+		e.Path = path
 		resolved = append(resolved, e)
 	}
 	return resolved
 }
 
-type bucketEntry = BucketEntry
-
-// ReadBucketEntries returns nil, no error, when the file or block is absent;
-// only a genuine read failure errors.
-func ReadBucketEntries(indexPath string) ([]BucketEntry, error) {
-	return readBucketEntries(indexPath)
+func resolveBucketPath(root, stored string) string {
+	bucket := filepath.FromSlash(stored)
+	if !filepath.IsAbs(bucket) {
+		if !filepath.IsLocal(bucket) {
+			return ""
+		}
+		bucket = filepath.Join(root, bucket)
+	}
+	if IsUnder(bucket, root) {
+		rel, err := filepath.Rel(root, bucket)
+		if err != nil {
+			return ""
+		}
+		link, info, err := firstSymlink(root, filepath.ToSlash(rel))
+		if link != "" || err != nil && !os.IsNotExist(err) || info != nil && !info.IsDir() {
+			return ""
+		}
+	}
+	return bucket
 }
 
-func parseBucketEntries(content string) []bucketEntry {
-	openIdx := strings.Index(content, bucketsMarkerOpen)
-	if openIdx == -1 {
-		return nil
+func overlapsLegacyWiki(bucket, legacy, target string) bool {
+	if IsUnder(bucket, legacy) || IsUnder(legacy, bucket) {
+		return true
 	}
-	openTagEnd := strings.Index(content[openIdx:], ">")
-	if openTagEnd == -1 {
-		return nil
+	if target == "" {
+		return false
 	}
-	bodyStart := openIdx + openTagEnd + 1
-	closeIdx := strings.Index(content[bodyStart:], bucketsMarkerClose)
-	if closeIdx == -1 {
-		return nil
-	}
-	body := content[bodyStart : bodyStart+closeIdx]
+	physical, err := filepath.EvalSymlinks(bucket)
+	return err == nil && (IsUnder(physical, target) || IsUnder(target, physical))
+}
 
-	var entries []bucketEntry
-	for _, line := range strings.Split(body, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "<bucket ") {
+func usableLegacyBucketRegistry(root, block string) (string, []BucketEntry) {
+	if block == "" {
+		return "", nil
+	}
+	legacy := filepath.Join(root, "wiki")
+	target, _ := filepath.EvalSymlinks(legacy)
+	offset := strings.IndexByte(block, '\n') + 1
+	end := strings.LastIndex(block, bucketsMarkerClose)
+	var kept strings.Builder
+	var entries []BucketEntry
+	previous := 0
+	for raw := range strings.SplitAfterSeq(block[offset:end], "\n") {
+		start := offset
+		offset += len(raw)
+		entry, ok := parseBucketRecord(strings.TrimSpace(raw))
+		if !ok {
 			continue
 		}
-		n := attrValue(line, "name")
-		p := attrValue(line, "path")
-		if n != "" && p != "" {
-			entries = append(entries, bucketEntry{Name: n, Path: p})
+		entry.Path = resolveBucketPath(root, entry.Path)
+		if validateBucketName(entry.Name) != nil || entry.Path == "" || overlapsLegacyWiki(entry.Path, legacy, target) {
+			kept.WriteString(block[previous:start])
+			previous = offset
+			continue
+		}
+		entries = append(entries, entry)
+	}
+	if previous == 0 {
+		return block, entries
+	}
+	kept.WriteString(block[previous:])
+	return kept.String(), entries
+}
+
+func realmBucketEntries(root string, entries []BucketEntry) []BucketEntry {
+	if len(entries) == 0 {
+		return entries
+	}
+	legacy := filepath.Join(root, "wiki")
+	legacyTarget, _ := filepath.EvalSymlinks(legacy)
+	var filtered []BucketEntry
+	for i, e := range entries {
+		excluded := overlapsLegacyWiki(e.Path, legacy, legacyTarget)
+		if excluded && filtered == nil {
+			filtered = make([]BucketEntry, i, len(entries)-1)
+			copy(filtered, entries[:i])
+		}
+		if !excluded && filtered != nil {
+			filtered = append(filtered, e)
+		}
+	}
+	if filtered == nil {
+		return entries
+	}
+	return filtered
+}
+
+func parseBucketEntries(block string) []BucketEntry {
+	if block == "" {
+		return nil
+	}
+	body := block[strings.IndexByte(block, '>')+1 : strings.LastIndex(block, bucketsMarkerClose)]
+	var entries []BucketEntry
+	for raw := range strings.Lines(body) {
+		if entry, ok := parseBucketRecord(strings.TrimSpace(raw)); ok {
+			entries = append(entries, entry)
 		}
 	}
 	return entries
+}
+
+func parseBucketRecord(line string) (BucketEntry, bool) {
+	var entry BucketEntry
+	ok := recordAttrs(line, "bucket", func(key, value string) bool {
+		switch key {
+		case "name":
+			if entry.Name == "" {
+				entry.Name = value
+				return value != ""
+			}
+		case "path":
+			if entry.Path == "" {
+				entry.Path = value
+				return value != ""
+			}
+		}
+		return false
+	})
+	return entry, ok && entry.Name != "" && entry.Path != ""
 }
 
 // findCaptureSurfacesHeading matches only at a line start, so the heading text

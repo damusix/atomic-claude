@@ -19,4 +19,4 @@ Every key is optional at index time. Documents without frontmatter appear under 
 
 ## Managed index regions
 
-`atomic wiki scan` and `atomic wiki bucket index` maintain `<bucket-docs>` in each eligible bucket index. In an unbound realm, they also maintain `<wiki-bucket-list>` in `wiki/index.md`. Do not hand-edit these regions. In a bound realm, use the usable registrations returned by `atomic wiki bucket list` and keep private paths out of shared files.
+`atomic wiki scan` and `atomic wiki bucket index` maintain `<bucket-docs>` in each eligible bucket index and `<wiki-bucket-list>` in the realm's root `index.md`. Do not hand-edit these regions. In a bound realm, the list uses the usable private and verified linked buckets. Keep the realm index and private hints out of shared files.

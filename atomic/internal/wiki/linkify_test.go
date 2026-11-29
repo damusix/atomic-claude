@@ -6,11 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/damusix/atomic-claude/atomic/internal/config"
 	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 )
 
 // setupLinkifyRealm creates a realm directory with:
-//   - root/wiki/index.md  (with a token pointing at root/README.md)
+//   - root/index.md (with a token pointing at root/README.md)
 //   - root/wiki/concerns/cross.md (with a token pointing at root/README.md)
 //   - root/wiki/repos/repoA.md (with repo: repoA in frontmatter, and a token pointing at repoA/main.go)
 //   - root/README.md (target for index and concerns)
@@ -24,7 +25,7 @@ func setupLinkifyRealm(t *testing.T) string {
 	writeFile(t, root, "repoA/main.go", "package main\n")
 
 	// Wiki artifacts
-	writeFile(t, root, "wiki/index.md",
+	writeFile(t, root, "index.md",
 		"# index\n\nSee `README.md` for realm overview.\n")
 	writeFile(t, root, "wiki/concerns/cross.md",
 		"# cross\n\nSee `README.md` for details.\n")
@@ -61,8 +62,8 @@ func TestLinkifyWiki_IndexLinked(t *testing.T) {
 	if err := wiki.LinkifyWiki(root); err != nil {
 		t.Fatalf("LinkifyWiki: %v", err)
 	}
-	content := readFileContent(t, filepath.Join(root, "wiki", "index.md"))
-	if !strings.Contains(content, "[`README.md`]") {
+	content := readFileContent(t, filepath.Join(root, "index.md"))
+	if !strings.Contains(content, "[`README.md`](README.md)") {
 		t.Errorf("index.md token not linkified:\n%s", content)
 	}
 }
@@ -78,22 +79,28 @@ func TestLinkifyWiki_ConcernLinked(t *testing.T) {
 	}
 }
 
+func TestLinkifyWiki_LeavesNestedRealmNamedWikiAlone(t *testing.T) {
+	root := setupLinkifyRealm(t)
+	nested := filepath.Join(root, "wiki")
+	if _, err := config.EnsureScopeMarker(nested, "realm"); err != nil {
+		t.Fatal(err)
+	}
+	concern := filepath.Join(nested, "concerns", "cross.md")
+	before := readFileContent(t, concern)
+	if err := wiki.LinkifyWiki(root); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFileContent(t, concern); got != before {
+		t.Errorf("linkify modified a separate realm's notes: %s", got)
+	}
+}
+
 func TestLinkifyWiki_RepoSummaryLinked(t *testing.T) {
 	root := setupLinkifyRealm(t)
 	if err := wiki.LinkifyWiki(root); err != nil {
 		t.Fatalf("LinkifyWiki: %v", err)
 	}
 	content := readFileContent(t, filepath.Join(root, "wiki", "repos", "repoA.md"))
-	// Token `repoA/main.go` with base=root/repoA should NOT resolve because
-	// filepath.Join(root/repoA, "repoA/main.go") = root/repoA/repoA/main.go (doesn't exist).
-	// But `main.go` alone would resolve. Our fixture uses `repoA/main.go` intentionally
-	// to test that with base=root/repoA the token does NOT resolve (wrong path)...
-	// Actually: let's use a token that will resolve: the file at root/repoA/main.go,
-	// when base=root/repoA, token="main.go" would resolve. Let's recheck the fixture.
-	// Fixture uses token `repoA/main.go` and base=root/repoA. Stat(root/repoA/repoA/main.go) → fails.
-	// So it won't be linked. Instead use token "main.go" in the repo summary.
-	// The fixture was written with `repoA/main.go` — that won't resolve from base=repoA.
-	// This test should assert the token is NOT linked (correct behavior: wrong path).
 	if strings.Contains(content, "[`repoA/main.go`]") {
 		t.Errorf("cross-base token was incorrectly linked:\n%s", content)
 	}
@@ -137,12 +144,12 @@ func TestLinkifyWiki_Idempotent(t *testing.T) {
 	if err := wiki.LinkifyWiki(root); err != nil {
 		t.Fatalf("first run: %v", err)
 	}
-	after1 := readFileContent(t, filepath.Join(root, "wiki", "index.md"))
+	after1 := readFileContent(t, filepath.Join(root, "index.md"))
 
 	if err := wiki.LinkifyWiki(root); err != nil {
 		t.Fatalf("second run: %v", err)
 	}
-	after2 := readFileContent(t, filepath.Join(root, "wiki", "index.md"))
+	after2 := readFileContent(t, filepath.Join(root, "index.md"))
 
 	if after1 != after2 {
 		t.Errorf("not idempotent:\nafter1: %q\nafter2: %q", after1, after2)
@@ -153,5 +160,25 @@ func TestLinkifyWiki_EmptyWikiDir(t *testing.T) {
 	root := t.TempDir()
 	if err := wiki.LinkifyWiki(root); err != nil {
 		t.Errorf("expected no error on empty realm: %v", err)
+	}
+}
+
+func TestLinkifyWiki_DoesNotModifyLinkedLegacyFiles(t *testing.T) {
+	root := t.TempDir()
+	backing := t.TempDir()
+	const original = "# Historical content\n\nSee `README.md`.\n"
+	writeFile(t, root, "README.md", "# Readme\n")
+	writeFile(t, backing, "index.md", original)
+	writeFile(t, backing, "concerns/old.md", original)
+	if err := os.Symlink(backing, filepath.Join(root, "wiki")); err != nil {
+		t.Fatal(err)
+	}
+	if err := wiki.LinkifyWiki(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"index.md", "concerns/old.md"} {
+		if got := readFileContent(t, filepath.Join(backing, rel)); got != original {
+			t.Fatalf("linked legacy %s changed: %q", rel, got)
+		}
 	}
 }

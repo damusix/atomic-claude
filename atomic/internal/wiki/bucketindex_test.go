@@ -658,16 +658,27 @@ func TestRebuildBucketTree_SumsCountsAcrossTree(t *testing.T) {
 	}
 }
 
+func rebuildFixtureBucketIndexes(root string) (map[string]TopicCounts, []error) {
+	entries, err := ReadRealmBucketEntries(root)
+	if err != nil {
+		return nil, []error{err}
+	}
+	results, errs := rebuildBucketTrees(entries)
+	if err := rebuildRealmBucketList(root, entries); err != nil {
+		errs = append(errs, err)
+	}
+	return results, errs
+}
+
 func TestRebuildAllBucketIndexes_WalksNestedDirectories(t *testing.T) {
 	root := t.TempDir()
-	wikiDir := filepath.Join(root, "wiki")
 	bucketDir := filepath.Join(root, "research")
 	writeTopicFile(t, filepath.Join(bucketDir, "item", "01_raw", "a.md"), "---\ntitle: A\n---\n")
-	if err := spliceBucketEntry(filepath.Join(wikiDir, "index.md"), "research", bucketDir); err != nil {
+	if err := spliceFixtureBucketEntry(filepath.Join(root, "index.md"), "research", bucketDir); err != nil {
 		t.Fatal(err)
 	}
 
-	results, errs := RebuildAllBucketIndexes(root, wikiDir)
+	results, errs := rebuildFixtureBucketIndexes(root)
 	if len(errs) > 0 {
 		t.Fatalf("RebuildAllBucketIndexes: %v", errs)
 	}
@@ -681,7 +692,6 @@ func TestRebuildAllBucketIndexes_WalksNestedDirectories(t *testing.T) {
 
 func TestRenderBucketList_SortedWithDescriptionsAndMissing(t *testing.T) {
 	root := t.TempDir()
-	wikiDir := filepath.Join(root, "wiki")
 
 	alphaDir := filepath.Join(root, "alpha")
 	writeTopicFile(t, filepath.Join(alphaDir, "index.md"), "# Alpha bucket\n\nAlpha bucket description sentence here.\n")
@@ -697,11 +707,11 @@ func TestRenderBucketList_SortedWithDescriptionsAndMissing(t *testing.T) {
 		{Name: "alpha", Path: alphaDir},
 	}
 
-	got := renderBucketList(wikiDir, entries)
+	got := renderBucketList(root, entries)
 	want := "## Buckets\n\n" +
-		"- [alpha](../alpha/index.md) - Alpha bucket description sentence here.\n" +
-		"- [missing](../missing) · (missing)\n" +
-		"- [zeta](../zeta/index.md) - Zeta bucket frontmatter description"
+		"- [alpha](alpha/index.md) - Alpha bucket description sentence here.\n" +
+		"- [missing](missing) · (missing)\n" +
+		"- [zeta](zeta/index.md) - Zeta bucket frontmatter description"
 
 	if got != want {
 		t.Errorf("renderBucketList mismatch\ngot:  %q\nwant: %q", got, want)
@@ -717,11 +727,7 @@ func TestRenderBucketList_ZeroEntriesHeadingOnly(t *testing.T) {
 
 func TestRebuildAllBucketIndexes_SplicesRealmListAndSkipsMissingDir(t *testing.T) {
 	root := t.TempDir()
-	wikiDir := filepath.Join(root, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	indexPath := filepath.Join(wikiDir, "index.md")
+	indexPath := filepath.Join(root, "index.md")
 
 	alphaDir := filepath.Join(root, "alpha")
 	writeTopicFile(t, filepath.Join(alphaDir, "index.md"), "---\ndescription: Alpha bucket for research notes\n---\n\n## Conventions\n")
@@ -729,14 +735,14 @@ func TestRebuildAllBucketIndexes_SplicesRealmListAndSkipsMissingDir(t *testing.T
 
 	ghostDir := filepath.Join(root, "ghost") // registered but never created
 
-	if err := spliceBucketEntry(indexPath, "alpha", alphaDir); err != nil {
+	if err := spliceFixtureBucketEntry(indexPath, "alpha", alphaDir); err != nil {
 		t.Fatalf("register alpha: %v", err)
 	}
-	if err := spliceBucketEntry(indexPath, "ghost", ghostDir); err != nil {
+	if err := spliceFixtureBucketEntry(indexPath, "ghost", ghostDir); err != nil {
 		t.Fatalf("register ghost: %v", err)
 	}
 
-	if _, errs := RebuildAllBucketIndexes(root, wikiDir); len(errs) > 0 {
+	if _, errs := rebuildFixtureBucketIndexes(root); len(errs) > 0 {
 		t.Fatalf("RebuildAllBucketIndexes: %v", errs)
 	}
 
@@ -757,10 +763,10 @@ func TestRebuildAllBucketIndexes_SplicesRealmListAndSkipsMissingDir(t *testing.T
 	if !strings.Contains(realm, "<wiki-bucket-list>") {
 		t.Errorf("realm index.md missing <wiki-bucket-list> region:\n%s", realm)
 	}
-	if !strings.Contains(realm, "- [alpha](../alpha/index.md) - Alpha bucket for research notes") {
+	if !strings.Contains(realm, "- [alpha](alpha/index.md) - Alpha bucket for research notes") {
 		t.Errorf("realm bucket list missing alpha entry with description:\n%s", realm)
 	}
-	if !strings.Contains(realm, "- [ghost](../ghost) · (missing)") {
+	if !strings.Contains(realm, "- [ghost](ghost) · (missing)") {
 		t.Errorf("realm bucket list missing ghost (missing) entry:\n%s", realm)
 	}
 	// <wiki-buckets> registry itself must be untouched.
@@ -774,14 +780,13 @@ func TestRebuildAllBucketIndexes_SplicesRealmListAndSkipsMissingDir(t *testing.T
 
 func TestRebuildAllBucketIndexes_UnchangedRebuildLeavesRealmIndexAlone(t *testing.T) {
 	root := t.TempDir()
-	wikiDir := filepath.Join(root, "wiki")
-	indexPath := filepath.Join(wikiDir, "index.md")
+	indexPath := filepath.Join(root, "index.md")
 	bucketDir := filepath.Join(root, "research")
 	writeTopicFile(t, filepath.Join(bucketDir, "a.md"), "---\ntitle: A\n---\n")
-	if err := spliceBucketEntry(indexPath, "research", bucketDir); err != nil {
+	if err := spliceFixtureBucketEntry(indexPath, "research", bucketDir); err != nil {
 		t.Fatal(err)
 	}
-	if _, errs := RebuildAllBucketIndexes(root, wikiDir); len(errs) > 0 {
+	if _, errs := rebuildFixtureBucketIndexes(root); len(errs) > 0 {
 		t.Fatalf("first rebuild: %v", errs)
 	}
 
@@ -790,7 +795,7 @@ func TestRebuildAllBucketIndexes_UnchangedRebuildLeavesRealmIndexAlone(t *testin
 		t.Fatal(err)
 	}
 
-	if _, errs := RebuildAllBucketIndexes(root, wikiDir); len(errs) > 0 {
+	if _, errs := rebuildFixtureBucketIndexes(root); len(errs) > 0 {
 		t.Fatalf("second rebuild: %v", errs)
 	}
 	info, err := os.Stat(indexPath)
@@ -804,11 +809,7 @@ func TestRebuildAllBucketIndexes_UnchangedRebuildLeavesRealmIndexAlone(t *testin
 
 func TestRebuildAllBucketIndexes_BrokenBucketDoesNotBlockOthersOrRealmSplice(t *testing.T) {
 	root := t.TempDir()
-	wikiDir := filepath.Join(root, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	indexPath := filepath.Join(wikiDir, "index.md")
+	indexPath := filepath.Join(root, "index.md")
 
 	brokenDir := filepath.Join(root, "broken")
 	brokenOriginal := "# broken\n\n<bucket-docs>\n\nstray content, no close tag\n"
@@ -817,14 +818,14 @@ func TestRebuildAllBucketIndexes_BrokenBucketDoesNotBlockOthersOrRealmSplice(t *
 	okDir := filepath.Join(root, "ok")
 	writeTopicFile(t, filepath.Join(okDir, "index.md"), "---\ndescription: OK bucket\n---\n\n## Conventions\n")
 
-	if err := spliceBucketEntry(indexPath, "broken", brokenDir); err != nil {
+	if err := spliceFixtureBucketEntry(indexPath, "broken", brokenDir); err != nil {
 		t.Fatalf("register broken: %v", err)
 	}
-	if err := spliceBucketEntry(indexPath, "ok", okDir); err != nil {
+	if err := spliceFixtureBucketEntry(indexPath, "ok", okDir); err != nil {
 		t.Fatalf("register ok: %v", err)
 	}
 
-	_, errs := RebuildAllBucketIndexes(root, wikiDir)
+	_, errs := rebuildFixtureBucketIndexes(root)
 	if len(errs) != 1 || !errors.Is(errs[0], errUnpairedRegion) {
 		t.Fatalf("expected one errUnpairedRegion surfaced, got %v", errs)
 	}
@@ -856,15 +857,14 @@ func TestRebuildAllBucketIndexes_BrokenBucketDoesNotBlockOthersOrRealmSplice(t *
 
 func TestRebuildAllBucketIndexes_EveryErrorLineNamesItsBucket(t *testing.T) {
 	root := t.TempDir()
-	wikiDir := filepath.Join(root, "wiki")
 	bucketDir := filepath.Join(root, "research")
 	writeTopicFile(t, filepath.Join(bucketDir, "a", "index.md"), "<bucket-docs>\n")
 	writeTopicFile(t, filepath.Join(bucketDir, "b", "index.md"), "<bucket-docs>\n")
-	if err := spliceBucketEntry(filepath.Join(wikiDir, "index.md"), "research", bucketDir); err != nil {
+	if err := spliceFixtureBucketEntry(filepath.Join(root, "index.md"), "research", bucketDir); err != nil {
 		t.Fatal(err)
 	}
 
-	_, errs := RebuildAllBucketIndexes(root, wikiDir)
+	_, errs := rebuildFixtureBucketIndexes(root)
 	if len(errs) != 2 {
 		t.Fatalf("want one error per broken directory, got %v", errs)
 	}
@@ -877,17 +877,13 @@ func TestRebuildAllBucketIndexes_EveryErrorLineNamesItsBucket(t *testing.T) {
 
 func TestRebuildAllBucketIndexes_ZeroBucketsNoSplice(t *testing.T) {
 	root := t.TempDir()
-	wikiDir := filepath.Join(root, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	indexPath := filepath.Join(wikiDir, "index.md")
+	indexPath := filepath.Join(root, "index.md")
 	original := "# wiki index\n\nNo buckets registered.\n"
 	if err := os.WriteFile(indexPath, []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, errs := RebuildAllBucketIndexes(root, wikiDir); len(errs) > 0 {
+	if _, errs := rebuildFixtureBucketIndexes(root); len(errs) > 0 {
 		t.Fatalf("RebuildAllBucketIndexes: %v", errs)
 	}
 
@@ -1011,9 +1007,9 @@ func TestRebuildAllBucketIndexes_ResolvesPortableRegistrationsPerRealm(t *testin
 	writeTopicFile(t, filepath.Join(firstBucket, "first.md"), "# First realm topic\n")
 	writeTopicFile(t, filepath.Join(secondBucket, "second.md"), "# Second realm topic\n")
 	writeTopicFile(t, filepath.Join(privateDir, "local.md"), "# Private topic\n")
-	writeTopicFile(t, filepath.Join(first, "wiki", "index.md"),
+	writeTopicFile(t, filepath.Join(first, "index.md"),
 		"# Wiki\n\n<wiki-buckets>\n"+portableEntry+"\n"+privateEntry+"\n</wiki-buckets>\n")
-	writeTopicFile(t, filepath.Join(second, "wiki", "index.md"),
+	writeTopicFile(t, filepath.Join(second, "index.md"),
 		"# Wiki\n\n<wiki-buckets>\n"+portableEntry+"\n</wiki-buckets>\n")
 
 	for _, tc := range []struct {
@@ -1022,16 +1018,15 @@ func TestRebuildAllBucketIndexes_ResolvesPortableRegistrationsPerRealm(t *testin
 		{first, firstBucket, "[First realm topic](first.md)", "second.md"},
 		{second, secondBucket, "[Second realm topic](second.md)", "first.md"},
 	} {
-		wikiDir := filepath.Join(tc.root, "wiki")
-		results, errs := RebuildAllBucketIndexes(tc.root, wikiDir)
+		results, errs := rebuildFixtureBucketIndexes(tc.root)
 		if len(errs) != 0 {
 			t.Errorf("rebuild %s: %v", tc.root, errs)
 		}
 		if got, ok := results["research"]; !ok || got.Unindexed != 1 {
 			t.Errorf("%s: research counts = %+v (present: %v), want one unindexed topic", tc.root, got, ok)
 		}
-		index := readIndex(t, wikiDir)
-		if !strings.Contains(index, portableEntry) || !strings.Contains(index, "[research](../buckets/research/index.md)") {
+		index := readIndex(t, tc.root)
+		if !strings.Contains(index, portableEntry) || !strings.Contains(index, "[research](buckets/research/index.md)") {
 			t.Errorf("%s: portable registration or logical link missing:\n%s", tc.root, index)
 		}
 		if tc.root == first {

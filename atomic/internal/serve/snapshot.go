@@ -50,7 +50,7 @@ type realmSnapshot struct {
 // snapshotStore owns the published snapshot, the fingerprint walk, and the
 // funnel collapsing concurrent triggers into one rebuild.
 type snapshotStore struct {
-	root         string
+	documents    documentSource
 	scopeRoot    string
 	tickInterval time.Duration
 	quietWindow  time.Duration
@@ -67,7 +67,7 @@ type snapshotStore struct {
 // newSnapshotStore returns a store with an empty snapshot; the first
 // ensureFresh performs the initial rebuild.
 func newSnapshotStore(root string, tickInterval, quietWindow time.Duration) *snapshotStore {
-	s := &snapshotStore{root: root, scopeRoot: resolveDir(root), tickInterval: tickInterval, quietWindow: quietWindow}
+	s := &snapshotStore{documents: documentSource{root: root}, scopeRoot: resolveDir(root), tickInterval: tickInterval, quietWindow: quietWindow}
 	s.ptr.Store(&realmSnapshot{})
 	return s
 }
@@ -111,8 +111,8 @@ func (s *snapshotStore) seed(g *Graph) {
 	s.rebuilding.Lock()
 	defer s.rebuilding.Unlock()
 
-	scope := loadDocumentScope(s.root)
-	if scope.bound {
+	scope := s.documents.load()
+	if scope.restricted {
 		s.refresh(scope)
 		return
 	}
@@ -138,7 +138,7 @@ func (s *snapshotStore) current() *realmSnapshot {
 func (s *snapshotStore) ensureFresh() (*realmSnapshot, []string) {
 	s.rebuilding.Lock()
 	defer s.rebuilding.Unlock()
-	return s.refresh(loadDocumentScope(s.root))
+	return s.refresh(s.documents.load())
 }
 
 func (s *snapshotStore) tryEnsureFresh() (*realmSnapshot, []string) {
@@ -146,7 +146,7 @@ func (s *snapshotStore) tryEnsureFresh() (*realmSnapshot, []string) {
 		return nil, nil
 	}
 	defer s.rebuilding.Unlock()
-	return s.refresh(loadDocumentScope(s.root))
+	return s.refresh(s.documents.load())
 }
 
 func (s *snapshotStore) ensureFreshInScope(scope documentScope) (*realmSnapshot, []string) {
@@ -246,7 +246,7 @@ func (s documentScope) scanDocuments(quietWindow time.Duration, previous *realmS
 	})
 
 	h := sha256.New()
-	if s.bound {
+	if s.restricted {
 		h.Write([]byte{1})
 	}
 	hashManifestEntries(h, keys, entries)

@@ -19,6 +19,7 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/config"
 	"github.com/damusix/atomic-claude/atomic/internal/realmshare"
 	"github.com/damusix/atomic-claude/atomic/internal/serve"
+	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 )
 
 // The server goroutine writes its startup URL while the test goroutine polls for
@@ -315,7 +316,7 @@ func TestScopeMappingTable(t *testing.T) {
 			name: "cwd is realm root → Realm",
 			setup: func(t *testing.T) (string, string) {
 				realmDir := t.TempDir()
-				wikiIndex := filepath.Join(realmDir, "wiki", "index.md")
+				wikiIndex := wiki.RealmIndexPath(realmDir)
 				writeFile(t, wikiIndex, "# wiki\n")
 				claudeMD := filepath.Join(t.TempDir(), "CLAUDE.md")
 				buildClaudeMD(t, claudeMD, []string{wikiIndex})
@@ -327,7 +328,7 @@ func TestScopeMappingTable(t *testing.T) {
 			wantScope: serve.DisplayScopeRealm,
 		},
 		{
-			name: "cwd inside member → Member",
+			name: "cwd inside member registered by legacy index → Member",
 			setup: func(t *testing.T) (string, string) {
 				realmDir := t.TempDir()
 				wikiIndex := filepath.Join(realmDir, "wiki", "index.md")
@@ -489,9 +490,116 @@ func TestOpenFlagCalledWithURLOnSuccess(t *testing.T) {
 	}
 }
 
+func TestRunWithContext_RealmRootIndex(t *testing.T) {
+	root := t.TempDir()
+	const member = "repos/atlas"
+	const memberWiki = member + "/docs/wiki/index.md"
+	const bucketNote = "research/note.md"
+	const private = ".atomic/private.md"
+	writeFile(t, wiki.RealmIndexPath(root), `# Realm landing
+
+<wiki-scan generated="2026-01-01">
+<repo path="repos/atlas" status="indexed"/>
+<repo path="ghost" status="pending"/>
+<repo path=".atomic/private" status="pending"/>
+</wiki-scan>
+
+<wiki-buckets>
+<bucket name="research" path="research"/>
+</wiki-buckets>
+
+[Atlas](`+memberWiki+`)
+`)
+	writeFile(t, filepath.Join(root, memberWiki), "# Atlas wiki\n")
+	writeFile(t, filepath.Join(root, bucketNote), "# Research note\n")
+	writeFile(t, filepath.Join(root, private), "# Private state\n")
+	writeFile(t, filepath.Join(root, ".atomic", "private", "README.md"), "# Private checkout\n")
+	if err := os.Mkdir(filepath.Join(root, member, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(bucketNote, filepath.Join(root, "alias.md")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("native symlinks unavailable: %v", err)
+		}
+		t.Fatal(err)
+	}
+	buildCodeTOML(t, root, []struct{ key, path string }{{"atlas", member}})
+	claudeMD := filepath.Join(t.TempDir(), "CLAUDE.md")
+	buildClaudeMD(t, claudeMD, []string{wiki.RealmIndexPath(root)})
+
+	baseURL, shutdown := startTestServer(t, serve.Options{TargetDir: root, ClaudeMDPath: claudeMD})
+	defer shutdown()
+	waitReady(t, baseURL+"/healthz", 3*time.Second)
+
+	get := func(baseURL, route string, status int) string {
+		t.Helper()
+		resp, err := http.Get(baseURL + route)
+		if err != nil {
+			t.Fatalf("GET %s: %v", route, err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read %s: %v", route, err)
+		}
+		if resp.StatusCode != status {
+			t.Fatalf("GET %s = %d, want %d: %s", route, resp.StatusCode, status, body)
+		}
+		return string(body)
+	}
+	for _, route := range []string{"/api/page/", "/api/page/index.md"} {
+		var page struct{ HTML, RelPath string }
+		body := get(baseURL, route, http.StatusOK)
+		if err := json.Unmarshal([]byte(body), &page); err != nil {
+			t.Fatal(err)
+		}
+		if page.RelPath != "index.md" || !strings.Contains(page.HTML, `href="/page/`+memberWiki+`"`) {
+			t.Errorf("GET %s = %+v, want the root index with a member wiki link", route, page)
+		}
+	}
+	nav := get(baseURL, "/api/nav", http.StatusOK)
+	for _, want := range []string{`"scope":"realm"`, `"relpath":"index.md"`, `"relpath":"` + memberWiki + `"`, `"relpath":"` + bucketNote + `"`} {
+		if !strings.Contains(nav, want) {
+			t.Errorf("nav missing %s: %s", want, nav)
+		}
+	}
+	if strings.Contains(nav, ".atomic/private") {
+		t.Errorf("nav listed a protected member: %s", nav)
+	}
+	plansMembers := get(baseURL, "/api/plans/members", http.StatusOK)
+	if !strings.Contains(plansMembers, `"prefix":"`+member+`"`) || strings.Contains(plansMembers, ".atomic/private") {
+		t.Errorf("plans members = %s, want atlas and no protected members", plansMembers)
+	}
+	status := get(baseURL, "/api/status", http.StatusOK)
+	if !strings.Contains(status, `"isRealmScope":true`) || !strings.Contains(status, `"ghost"`) {
+		t.Errorf("status missing realm membership drift: %s", status)
+	}
+	for _, path := range []string{private, "alias.md", "wiki/index.md"} {
+		for _, route := range []string{"/api/page/", "/api/file/", "/api/rail/"} {
+			get(baseURL, route+path, http.StatusNotFound)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, "wiki")); !os.IsNotExist(err) {
+		t.Errorf("realm read created a legacy wiki directory: %v", err)
+	}
+
+	memberRoot := filepath.Join(root, member)
+	writeFile(t, filepath.Join(memberRoot, "README.md"), "# Atlas home\n")
+	memberURL, stopMember := startTestServer(t, serve.Options{TargetDir: memberRoot, ClaudeMDPath: claudeMD})
+	defer stopMember()
+	waitReady(t, memberURL+"/healthz", 3*time.Second)
+	if landing := get(memberURL, "/api/page/", http.StatusOK); !strings.Contains(landing, "Atlas home") {
+		t.Errorf("member landing did not use its own README: %s", landing)
+	}
+	get(memberURL, "/api/page/docs/wiki/index.md", http.StatusOK)
+	get(memberURL, "/api/page/index.md", http.StatusNotFound)
+	get(memberURL, "/api/file/"+bucketNote, http.StatusNotFound)
+}
+
 func TestRunWithContext_LinkedRealmContent(t *testing.T) {
 	const (
-		wikiIndex = "wiki/index.md"
+		indexRel  = "index.md"
+		legacy    = "wiki/index.md"
 		concern   = "wiki/concerns/outline.md"
 		bucket    = "buckets/research"
 		note      = bucket + "/sessions/note.md"
@@ -556,15 +664,14 @@ func TestRunWithContext_LinkedRealmContent(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), "git", "init", "--quiet", "--bare", "--initial-branch=main", remote).CombinedOutput(); err != nil {
 		t.Fatalf("initialize fixture remote: %v\n%s", err, out)
 	}
-	writeFile(t, filepath.Join(publisher, wikiIndex), `# Team wiki
+	writeFile(t, wiki.RealmIndexPath(publisher), `# Publisher realm
 
 <wiki-buckets>
 <bucket name="research" path="buckets/research"/>
 <bucket name="drafts" path="buckets/drafts"/>
 </wiki-buckets>
-
-[Outline](concerns/outline)
 `)
+	writeFile(t, filepath.Join(publisher, legacy), "# Legacy wiki\n")
 	snippet := func(label string) string { return query + " " + label }
 	sharedDocs := map[string]string{
 		concern: "outline",
@@ -605,6 +712,8 @@ func TestRunWithContext_LinkedRealmContent(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(joined.Binding.ClonePath, draft)); err != nil {
 		t.Fatalf("check unlinked draft is present in the shared checkout: %v", err)
 	}
+	link(joined.Binding.ClonePath, filepath.Join(consumer, "checkout"))
+	link(loose, filepath.Join(consumer, "undeclared.md"))
 	buckets, err := realmshare.WikiBuckets(consumer)
 	if err != nil {
 		t.Fatalf("check fixture bucket registration: %v", err)
@@ -622,7 +731,11 @@ func TestRunWithContext_LinkedRealmContent(t *testing.T) {
 	for path := range sharedDocs {
 		backdateFile(t, filepath.Join(consumer, path))
 	}
-	backdateFile(t, filepath.Join(consumer, wikiIndex))
+	backdateFile(t, filepath.Join(consumer, legacy))
+	indexPath := wiki.RealmIndexPath(consumer)
+	indexBody := "# Team realm\n\n[Outline](" + concern + ")\n"
+	writeFile(t, indexPath, indexBody)
+	backdateFile(t, indexPath)
 	quietPath := filepath.Join(consumer, quiet)
 	writeFile(t, quietPath, "# Quiet notes\n\nA recent field observation.\n")
 	future := time.Now().Add(time.Hour)
@@ -652,7 +765,7 @@ func TestRunWithContext_LinkedRealmContent(t *testing.T) {
 	link(filepath.Join("..", "..", relocatedState), filepath.Join(consumer, relocatedMember, memberState))
 
 	claudeMD := filepath.Join(home, "CLAUDE.md")
-	buildClaudeMD(t, claudeMD, []string{filepath.Join(consumer, wikiIndex)})
+	buildClaudeMD(t, claudeMD, []string{indexPath})
 	baseURL, shutdown := startTestServer(t, serve.Options{
 		TargetDir: consumer, ClaudeMDPath: claudeMD, Home: home,
 	})
@@ -686,6 +799,7 @@ func TestRunWithContext_LinkedRealmContent(t *testing.T) {
 	omittedDocs := []string{
 		relocatedPrivate, draft, bucket + "/archive/note.md", bucket + "/copy.md",
 		private, stateNote, memberPrivate, otherPrivate,
+		"checkout/" + draft, "undeclared.md",
 	}
 	t.Run("unlinked and private paths", func(t *testing.T) {
 		for _, path := range omittedDocs {
@@ -705,7 +819,7 @@ func TestRunWithContext_LinkedRealmContent(t *testing.T) {
 			t.Errorf("nav scope = %q, want realm", nav.Scope)
 		}
 		for _, want := range []struct{ group, path string }{
-			{"Realm", wikiIndex}, {"Concerns", concern}, {"Buckets", note},
+			{"Realm", indexRel}, {"Concerns", concern}, {"Buckets", note},
 		} {
 			var hasPath func([]navNodeWire) bool
 			hasPath = func(items []navNodeWire) bool {
@@ -731,8 +845,8 @@ func TestRunWithContext_LinkedRealmContent(t *testing.T) {
 			body, _ := get(t, "/api/page/", http.StatusOK)
 			var page struct{ HTML, RelPath string }
 			decode(t, body, &page)
-			if page.RelPath != wikiIndex || !strings.Contains(page.HTML, "Team wiki") {
-				t.Errorf("landing page = %+v, want %q and Team wiki", page, wikiIndex)
+			if page.RelPath != indexRel || !strings.Contains(page.HTML, "Team realm") {
+				t.Errorf("landing page = %+v, want %q and Team realm", page, indexRel)
 			}
 			if want := `href="/page/` + concern + `"`; !strings.Contains(page.HTML, want) {
 				t.Errorf("landing page link missing %q: %s", want, page.HTML)
@@ -742,11 +856,11 @@ func TestRunWithContext_LinkedRealmContent(t *testing.T) {
 			var graph cytoscapeElements
 			decode(t, body, &graph)
 			for _, edge := range graph.Edges {
-				if edge.Data.Source == wikiIndex && edge.Data.Target == concern {
+				if edge.Data.Source == indexRel && edge.Data.Target == concern {
 					return
 				}
 			}
-			t.Errorf("graph missing landing link %q → %q: %+v", wikiIndex, concern, graph.Edges)
+			t.Errorf("graph missing landing link %q → %q: %+v", indexRel, concern, graph.Edges)
 		})
 		for path, label := range sharedDocs {
 			t.Run(path, func(t *testing.T) {
@@ -773,6 +887,27 @@ func TestRunWithContext_LinkedRealmContent(t *testing.T) {
 					t.Errorf("source = %+v, want %q and %q", source, path, snippet(label))
 				}
 			})
+		}
+	})
+
+	t.Run("legacy mount is not the realm landing", func(t *testing.T) {
+		if err := os.Remove(indexPath); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = os.Remove(indexPath)
+			writeFile(t, indexPath, indexBody)
+			backdateFile(t, indexPath)
+		})
+		get(t, "/api/page/", http.StatusNotFound)
+		if body, _ := get(t, "/api/nav", http.StatusOK); strings.Contains(body, `"relpath":"`+indexRel+`"`) {
+			t.Errorf("nav lists missing realm index: %s", body)
+		}
+		link(legacy, indexPath)
+		get(t, "/api/page/", http.StatusNotFound)
+		get(t, "/api/page/"+indexRel, http.StatusNotFound)
+		if body, _ := get(t, "/api/page/"+legacy, http.StatusOK); !strings.Contains(body, "Legacy wiki") {
+			t.Errorf("explicit legacy mount read = %s", body)
 		}
 	})
 
@@ -906,7 +1041,7 @@ func TestRunWithContext_LinkedRealmContent(t *testing.T) {
 	})
 
 	t.Run("unlink", func(t *testing.T) {
-		paths := []string{wikiIndex, concern, note, loose}
+		paths := []string{legacy, concern, note, loose}
 		nodes, before := readGraph(t)
 		for _, path := range paths {
 			if _, ok := nodes[path]; !ok {
@@ -926,6 +1061,10 @@ func TestRunWithContext_LinkedRealmContent(t *testing.T) {
 				t.Errorf("graph retained unlinked node %q", path)
 			}
 		}
+		if _, ok := nodes[indexRel]; !ok {
+			t.Error("unlink removed the local realm index from the graph")
+		}
+		get(t, "/api/page/", http.StatusOK)
 
 		body, _ := get(t, "/api/nav", http.StatusOK)
 		for _, path := range []string{concern, note} {

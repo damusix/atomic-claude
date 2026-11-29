@@ -55,25 +55,30 @@ description: Authoritative steering for the signals/wiki inferrer when operating
 -->
 `
 
-// realmSteeringScaffold self-references so cd'ing straight into the realm's
-// wiki/ auto-loads index.md: the pair's AGENTS.md carries the import, and the
-// CLAUDE.md loader beside it imports AGENTS.md.
-const realmSteeringScaffold = "@index.md\n"
-
 // InitRepoScope writes the repo-scope steering pair under docs/wiki in the
 // root's Claude steering mode and reports the paths it created or changed.
 func InitRepoScope(root string) ([]string, error) {
 	return initScopePair(root, filepath.Join(root, "docs", "wiki"), repoSteeringScaffold)
 }
 
-// InitRealmScope writes the realm wiki's steering pair at <root>/wiki in the
-// root's Claude steering mode, reporting the paths it created or changed.
+// InitRealmScope marks root as a realm without scaffolding steering or wiki files.
 func InitRealmScope(root string) ([]string, error) {
-	dir := filepath.Join(root, "wiki")
-	if _, err := checkRealmWiki(dir, nil); err != nil {
-		return nil, err
+	return initScopeMarker(root, "realm")
+}
+
+func initScopeMarker(root, scope string) ([]string, error) {
+	outcome, err := config.EnsureScopeMarker(root, scope)
+	if err != nil {
+		return nil, fmt.Errorf("scope marker: %w", err)
 	}
-	return initScopePair(root, dir, realmSteeringScaffold)
+	switch outcome {
+	case config.ScopeMarkerConflict:
+		return nil, fmt.Errorf("%s already declares a different scope — refusing to overwrite it", config.RepoConfigPath(root))
+	case config.ScopeMarkerCreated, config.ScopeMarkerAdded:
+		return []string{config.RepoConfigPath(root)}, nil
+	default:
+		return nil, nil
+	}
 }
 
 // initScopePair resolves root's steering mode, so an unknown or unreadable
@@ -87,28 +92,12 @@ func initScopePair(root, dir, scaffold string) ([]string, error) {
 	return changed, err
 }
 
-// ConvertSteeringPair reshapes the wiki and root pairs to mode. claude.ConvertScope
-// reshapes only pairs with an <atomic> block, so the root pair covers a block-less AGENTS.md.
-func ConvertSteeringPair(root, scope string, mode bundlespec.SteeringMode, options ...ActionOptions) (changed, notes []string, err error) {
+// ConvertSteeringPair reshapes the root pair and an existing repo wiki pair.
+func ConvertSteeringPair(root, scope string, mode bundlespec.SteeringMode) (changed, notes []string, err error) {
 	type pair struct{ dir, scaffold string }
-	var wikiPair pair
-	var sharedWiki bool
-	if scope == "realm" {
-		wikiPair = pair{filepath.Join(root, "wiki"), realmSteeringScaffold}
-		var buckets func(string) (BucketView, error)
-		if len(options) > 0 {
-			buckets = options[0].Buckets
-		}
-		sharedWiki, err = checkRealmWiki(wikiPair.dir, buckets)
-		if err != nil {
-			return nil, nil, err
-		}
-	} else {
-		wikiPair = pair{filepath.Join(root, "docs", "wiki"), repoSteeringScaffold}
-	}
-	pairs := []pair{wikiPair, {root, ""}}
-	if sharedWiki {
-		pairs = pairs[1:]
+	pairs := []pair{{root, ""}}
+	if scope != "realm" {
+		pairs = []pair{{filepath.Join(root, "docs", "wiki"), repoSteeringScaffold}, {root, ""}}
 	}
 	steering := bundlespec.ScopeSteering
 	for _, p := range pairs {
@@ -135,16 +124,6 @@ func ConvertSteeringPair(root, scope string, mode bundlespec.SteeringMode, optio
 		}
 	}
 	return changed, notes, nil
-}
-
-// hasSteeringFiles reports whether dir already holds an AGENTS.md or CLAUDE.md.
-func hasSteeringFiles(dir string) bool {
-	for _, name := range []string{bundlespec.ScopeSteering.Source, bundlespec.ScopeSteering.ClaudeTarget} {
-		if _, _, exists, err := readSteeringFile(dir, name); exists || err != nil {
-			return true
-		}
-	}
-	return false
 }
 
 // readSteeringFile reads dir/name, also trying name lowercased, which a CLAUDE.md

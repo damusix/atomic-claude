@@ -123,6 +123,7 @@ func TestLoadManifestRejectsInvalidDefinitions(t *testing.T) {
 	absoluteSource := strconv.Quote(filepath.Join(clone, "shared", "wiki"))
 	absoluteLocal := strconv.Quote(filepath.Join(realm, "research"))
 	writeRealmshareFile(t, filepath.Join(filepath.Dir(clone), "outside", "index.md"), "outside")
+	writeRealmshareFile(t, filepath.Join(clone, "index.md"), "local-only root index")
 	if runtime.GOOS != "windows" {
 		writeRealmshareFile(t, filepath.Join(clone, "C:", "shared", "wiki", "index.md"), "outside")
 	}
@@ -139,7 +140,10 @@ func TestLoadManifestRejectsInvalidDefinitions(t *testing.T) {
 		{"escaping source", `source = "shared/wiki"`, `source = "../outside"`},
 		{"escaping destination", `destination = "guide.md"`, `destination = "../outside/index.md"`},
 		{"noncanonical path", `source = "shared/wiki"`, `source = "shared//wiki"`},
+		{"reserved root source", `source = "guide.md"`, `source = "index.md"`},
 		{"case-alias destination", `destination = "guide.md"`, `destination = "WIKI/index.md"`},
+		{"reserved root destination", `destination = "guide.md"`, `destination = "index.md"`},
+		{"reserved root destination case alias", `destination = "guide.md"`, `destination = "Index.md"`},
 		{"device destination", `destination = "guide.md"`, `destination = "notes/NUL.md"`},
 		{"wrong artifact kind", `kind = "instructions"`, `kind = "file"`},
 		{"absolute member", `path = "repos/service"`, `path = ` + absoluteLocal},

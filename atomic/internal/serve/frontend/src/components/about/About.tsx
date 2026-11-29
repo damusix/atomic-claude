@@ -32,6 +32,7 @@ interface StatusResponse {
   wiki: {
     staleRepos: string[];
     allFresh: boolean;
+    missingBaseline?: boolean;
   };
   index: {
     severity: string;
@@ -85,6 +86,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 function Health({ status }: { status: StatusResponse }) {
   const { wiki, index } = status;
   const problems: { label: string; items: string[] }[] = [
+    { label: "missing wiki baseline", items: wiki.missingBaseline ? ["Run atomic wiki scan"] : [] },
     { label: "membership drift", items: wiki.staleRepos },
     { label: "stale index", items: index.staleMembers },
     { label: "not indexed", items: index.notIndexed },

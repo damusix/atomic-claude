@@ -10,6 +10,7 @@ import (
 
 	"github.com/damusix/atomic-claude/atomic/internal/config"
 	"github.com/damusix/atomic-claude/atomic/internal/serve"
+	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 )
 
 type graphMembersResp struct {
@@ -77,7 +78,7 @@ func TestCodeGraphMembers_RepoScope_Indexed(t *testing.T) {
 func TestCodeGraphMembers_RealmFederation_ListsBuiltAndUnbuilt(t *testing.T) {
 	realmRoot := t.TempDir()
 
-	wikiIndexPath := filepath.Join(realmRoot, "wiki", "index.md")
+	wikiIndexPath := wiki.RealmIndexPath(realmRoot)
 	writeFile(t, wikiIndexPath, "# wiki\n\n<wiki-scan generated=\"2026-01-01\" root=\""+realmRoot+"\">\n</wiki-scan>\n")
 	claudeMDPath := filepath.Join(realmRoot, "CLAUDE.md")
 	buildClaudeMD(t, claudeMDPath, []string{wikiIndexPath})

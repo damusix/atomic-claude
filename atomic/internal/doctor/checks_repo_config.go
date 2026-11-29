@@ -36,6 +36,10 @@ func checkRepoConfig(opts Opts) Result {
 			return Result{Severity: WARN, Detail: fmt.Sprintf("could not get cwd: %v", err)}
 		}
 		root = gitToplevelFn(cwd)
+		if root == "" {
+			loc, _, _ := wiki.FindRealm(cwd, opts.ClaudeMDPath)
+			root = loc.Root
+		}
 	}
 
 	result := RunCheckRepoConfigWith(root)
@@ -77,9 +81,8 @@ func scopeWikisContradiction(root, claudeMDPath string) string {
 
 	wantRoot := normalizeScopeDir(root)
 	for _, indexPath := range indexPaths {
-		// A registered path is <realmRoot>/wiki/index.md.
-		realmRoot := filepath.Dir(filepath.Dir(indexPath))
-		if normalizeScopeDir(realmRoot) == wantRoot {
+		realmRoot, ok := wiki.RealmRootFromIndexPath(indexPath)
+		if ok && normalizeScopeDir(realmRoot) == wantRoot {
 			return "scope=repo conflicts with the wiki registry: this root is registered as a realm root"
 		}
 	}

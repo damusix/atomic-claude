@@ -1,12 +1,12 @@
 # Organize notes and research in capture buckets
 
 
-A capture bucket is a folder with an index. Keep research, notes, or exported tickets in buckets so you can find the source without maintaining a separate realm wiki. Each repository can still have its own wiki.
+The realm itself is the wiki. Its root `index.md` links to member repositories and capture buckets. A bucket is a folder with an index for material such as research, notes, and tickets. Each member repository can still have its own `docs/wiki/`.
 
 ## Set up a bucket
 
 
-1. Run `atomic where --json` to locate the realm. If it has not been registered, run `atomic wiki scan --root <realm-root>`.
+1. Run `atomic where --json` to locate the realm. Run `atomic wiki scan --root <realm-root>` to create or update its root index. In an older realm, the first scan carries forward existing local bucket registrations and leaves the old `wiki/` and its Git history alone.
 2. Run `atomic wiki bucket add research --root <realm-root>`. Choose a name that describes what goes in the folder. Registering an existing folder can scaffold indexes in its eligible subfolders.
 3. Fill in the bucket's `index.md`: say what belongs there and how files are named. Do not edit the managed `<bucket-docs>` section.
 

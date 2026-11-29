@@ -142,7 +142,8 @@ func TestSharePreviewShowsPortableMemberDefinitions(t *testing.T) {
 		`  <repo path="` + filepath.ToSlash(member) + `" status="indexed"/>` + "\n" +
 		`  <repo path="` + filepath.ToSlash(f.remote) + `" status="indexed"/>` + "\n" +
 		"</wiki-scan>\n"
-	f.write(t, "wiki/index.md", index)
+	f.write(t, "index.md", index)
+	f.write(t, "wiki/index.md", "# Legacy wiki page\n")
 
 	plan := f.preview(t, ShareOptions{Remote: f.remote, Paths: []string{"wiki"}})
 	want := []Member{{Key: "service", Path: "repos/service"}}
@@ -153,8 +154,101 @@ func TestSharePreviewShowsPortableMemberDefinitions(t *testing.T) {
 		t.Errorf("preview selected member content: %+v", plan.Selections)
 	}
 	f.assertUnbound(t)
-	f.assertOriginal(t, "wiki", "index.md", index)
+	f.assertOriginal(t, ".", "index.md", index)
+	f.assertOriginal(t, "wiki", "index.md", "# Legacy wiki page\n")
 	f.assertOriginal(t, "repos/service", "readme.md", "# Service\n")
+}
+
+func TestShareAndLinkBucketRegisteredInRealmIndex(t *testing.T) {
+	publisher := newShareFixture(t)
+	requireShareSymlinks(t)
+	const index = "# Local navigation\n\n<wiki-buckets>\n" +
+		"<bucket name=\"sops\" path=\"sops\"/>\n" +
+		"<bucket name=\"private\" path=\"private\"/>\n</wiki-buckets>\n"
+	publisher.write(t, "index.md", index)
+	publisher.write(t, "sops/index.md", "# Team procedures\n")
+	publisher.write(t, "private/draft.md", "# Private draft\n")
+
+	wantBuckets := []Bucket{{Name: "sops", Path: "sops"}}
+	plan := publisher.preview(t, ShareOptions{Remote: publisher.remote, Paths: []string{"sops"}})
+	if len(plan.Selections) != 1 || !slices.Equal(plan.Selections[0].Buckets, wantBuckets) {
+		t.Fatalf("preview selections = %+v, want one registered bucket", plan.Selections)
+	}
+	publisher.apply(t, plan)
+	binding := publisher.binding(t)
+	publisher.assertLink(t, binding, "sops", "")
+	publisher.assertOriginal(t, "index.md", "", index)
+	assertRealmshareAbsent(t, filepath.Join(publisher.realm, "wiki"))
+	if got := publisher.manifest(t, binding).Buckets; !slices.Equal(got, wantBuckets) {
+		t.Errorf("published registrations = %+v, want %+v", got, wantBuckets)
+	}
+	if got := binding.PrivateBuckets; !slices.Equal(got, []Bucket{{Name: "private", Path: "private"}}) {
+		t.Errorf("publisher private registrations = %+v", got)
+	}
+	if got := publisher.git(t, publisher.remote, "ls-tree", "-r", "--name-only", "refs/heads/"+binding.Branch); got != "realm.toml\nsops/index.md" {
+		t.Errorf("published tree = %q, want only the manifest and selected bucket content", got)
+	}
+
+	receiver := newJoinReceiver(t, publisher.remote)
+	const receiverIndex = "# Receiver's local navigation\n\n<wiki-buckets>\n" +
+		"<bucket name=\"receipts\" path=\"receipts\"/>\n</wiki-buckets>\n"
+	receiver.write(t, "index.md", receiverIndex)
+	receiver.write(t, "receipts/draft.md", "# Receiver draft\n")
+	if _, err := Join(t.Context(), receiver.realm, receiver.remote); err != nil {
+		t.Fatal(err)
+	}
+	assertRealmshareAbsent(t, filepath.Join(receiver.realm, "sops"))
+	for _, name := range []string{"index.md", "Index.md"} {
+		if _, err := PreviewLink(t.Context(), receiver.realm, []string{name}); err == nil || !strings.Contains(err.Error(), "local realm index") {
+			t.Errorf("preview link %q: %v", name, err)
+		}
+	}
+	if err := ApplyLink(t.Context(), previewRealmLink(t, receiver.realm, "sops")); err != nil {
+		t.Fatal(err)
+	}
+	receiver.assertLink(t, receiver.binding(t), "sops", "")
+	receiver.assertOriginal(t, "index.md", "", receiverIndex)
+	assertRealmshareAbsent(t, filepath.Join(receiver.realm, "wiki"))
+	if got := readRealmshareFile(t, filepath.Join(receiver.realm, "sops", "index.md")); got != "# Team procedures\n" {
+		t.Errorf("linked bucket index = %q", got)
+	}
+	view, err := WikiBuckets(receiver.realm)
+	if err != nil || len(view.Shared) != 1 || view.Shared[0].Name != "sops" ||
+		len(view.Private) != 1 || view.Private[0].Name != "receipts" || view.SharedWiki {
+		t.Errorf("receiver bucket view = %+v, error = %v", view, err)
+	}
+}
+
+func TestReadLocalBucketRegistrationsDoesNotFollowSymlinks(t *testing.T) {
+	for _, name := range []string{"index.md", "wiki", "wiki/index.md"} {
+		t.Run(name, func(t *testing.T) {
+			requireShareSymlinks(t)
+			root, target := t.TempDir(), t.TempDir()
+			writeRealmshareFile(t, filepath.Join(target, "index.md"),
+				"<wiki-buckets>\n<bucket name=\"undeclared\" path=\"undeclared\"/>\n</wiki-buckets>\n")
+			linkTarget := filepath.Join(target, "index.md")
+			switch name {
+			case "wiki":
+				linkTarget = target
+			case "wiki/index.md":
+				if err := os.Mkdir(filepath.Join(root, "wiki"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "index.md":
+				writeRealmshareFile(t, filepath.Join(root, "wiki", "index.md"),
+					"<wiki-buckets>\n<bucket name=\"legacy\" path=\"legacy\"/>\n</wiki-buckets>\n")
+			}
+			symlinkRealmshare(t, linkTarget, filepath.Join(root, name))
+			realm, err := os.OpenRoot(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer realm.Close()
+			if got, err := ReadLocalBucketRegistrations(realm); err != nil || len(got) != 0 {
+				t.Errorf("local registrations = %+v, error = %v", got, err)
+			}
+		})
+	}
 }
 
 func TestSharePublishesDirectoryWithoutPrivateHarnessSettings(t *testing.T) {
@@ -219,6 +313,21 @@ func TestSharePublishesOnlySelectedFileToEmptyRemote(t *testing.T) {
 	if got := f.git(t, f.remote, "for-each-ref", "--format=%(refname)"); got != "refs/heads/team" {
 		t.Errorf("published refs = %q", got)
 	}
+}
+
+func TestShareRejectsLocalIndexOfNestedRealmNamedWiki(t *testing.T) {
+	f := newShareFixture(t)
+	if _, err := config.EnsureScopeMarker(filepath.Join(f.realm, "wiki"), "realm"); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, "wiki/index.md", "# Private nested realm\n")
+	for _, name := range []string{"wiki", "wiki/index.md"} {
+		_, err := PreviewShare(t.Context(), f.realm, ShareOptions{Remote: f.remote, Paths: []string{name}})
+		if err == nil || !strings.Contains(err.Error(), "local index of a nested realm") {
+			t.Errorf("preview selecting %q should protect the nested realm index, got %v", name, err)
+		}
+	}
+	f.assertUnbound(t)
 }
 
 func TestShareSnapshotsWikiWithoutLosingOriginalHistory(t *testing.T) {

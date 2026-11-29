@@ -6,23 +6,26 @@ import (
 	"strings"
 )
 
-// ReadScanMembers lists a wiki's members without the filesystem walk a full
-// Scan performs. An absent file or block returns (nil, nil), leaving the caller
-// to decide whether that is fatal; only a real read failure errors.
+// ReadScanMembers lists recorded members from a regular index file.
+// An absent file or block returns (nil, nil).
 func ReadScanMembers(indexPath string) ([]Member, error) {
-	data, err := os.ReadFile(indexPath)
+	content, err := readRealmIndex(indexPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("wiki: read scan members: %w", err)
 	}
-	return ParseScanMembers(data), nil
+	return parseScanMembers(content), nil
 }
 
 // ParseScanMembers lists the members recorded in wiki index content.
 func ParseScanMembers(data []byte) []Member {
-	blockContent := extractBlockContent(string(data))
+	return parseScanMembers(string(data))
+}
+
+func parseScanMembers(content string) []Member {
+	blockContent := extractBlockContent(content)
 	if blockContent == "" {
 		return nil
 	}

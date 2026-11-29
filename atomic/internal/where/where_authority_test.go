@@ -40,6 +40,41 @@ func TestResolve_RealmFromRegistryAuthority(t *testing.T) {
 	}
 }
 
+func TestResolve_LegacyRegistrationUsesCanonicalMemberIndex(t *testing.T) {
+	home := t.TempDir()
+	claudeMD := filepath.Join(home, ".claude", "CLAUDE.md")
+	root := t.TempDir()
+	legacy := filepath.Join(root, "wiki", "index.md")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyScan := "<wiki-scan>\n  <repo path=\"legacy\" status=\"indexed\"/>\n</wiki-scan>\n"
+	if err := os.WriteFile(legacy, []byte(legacyScan), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := wiki.NewWikiRegistry(home).Add(legacy); err != nil {
+		t.Fatal(err)
+	}
+	legacyMember := filepath.Join(root, "legacy")
+	if err := os.Mkdir(legacyMember, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	report, err := where.Resolve(legacyMember, claudeMD)
+	if err != nil || report.RealmScope.Position != where.RealmOrphaned || report.RealmScope.RealmRoot != root {
+		t.Fatalf("Resolve = %+v, %v; want the legacy registration to identify %s without listing legacy members", report, err, root)
+	}
+	mkRealmWikiIndex(t, root, "current")
+
+	current := filepath.Join(root, "current")
+	if err := os.Mkdir(current, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	report, err = where.Resolve(current, claudeMD)
+	if err != nil || report.RealmScope.Position != where.RealmMember || report.RealmScope.RealmRoot != root {
+		t.Fatalf("Resolve = %+v, %v; want current member of %s", report, err, root)
+	}
+}
+
 // A changed projection is not an input: the authority still decides.
 func TestResolve_ChangedProjectionDoesNotOverrideAuthority(t *testing.T) {
 	home := t.TempDir()
@@ -138,7 +173,7 @@ func TestResolve_LegacyBlockRealmsSurviveAuthorityCreation(t *testing.T) {
 	}
 
 	newRoot := t.TempDir()
-	if err := wiki.RegisterAndProject(home, filepath.Join(newRoot, "wiki", "index.md"), []string{claudeMD}); err != nil {
+	if err := wiki.RegisterAndProject(home, filepath.Join(newRoot, "index.md"), []string{claudeMD}); err != nil {
 		t.Fatalf("RegisterAndProject: %v", err)
 	}
 

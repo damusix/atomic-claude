@@ -4,7 +4,7 @@
 ## Goal
 
 
-Ship a cross-repository knowledge layer in one release: deterministic CLI verbs `atomic wiki scan [--root=<path>]` (scaffold + scan + classify + register) and `atomic wiki stale [--root=<path>]` (read-only membership-drift report); an `atomic signals scan --out <dir>` redirect so the no-signals explorer never writes into a source repo; and a `/refresh-wiki` command that reuses `atomic-wiki-inferrer` (wiki-output mode) to summarize no-signals repos and re-authors the existing summaries and concerns the user selects. Nothing nudges, marks, or fingerprints a realm wiki.
+Use the realm root as the knowledge base. `atomic wiki scan` updates its local `index.md`; `atomic wiki stale` reports membership drift without writing. Repo `/refresh-wiki` and `atomic signals scan --out` keep their repo-specific contracts.
 
 Design: `docs/design/wiki.md`.
 
@@ -12,13 +12,10 @@ Design: `docs/design/wiki.md`.
 ## Non-goals
 
 
-- A new agent. The no-signals explorer is `atomic-wiki-inferrer` in wiki mode.
-- Copying signals into the wiki (pointer only; summarize only when absent).
-- A CLI mechanism to attach out-of-tree repos (cross-realm links are LLM-curated via the registry).
-- Monorepo sub-package detection (a repo is a `.git` boundary).
-- An in-file change log in the wiki (the wiki repo's git history is the change log).
-- `--full` self-containment (summarizing `indexed` repos).
-- Any freshness tracking for a realm wiki: no session-start nudge, no ship-time marker, no fingerprints in artifact frontmatter.
+- Copying or synthesizing a member repo's wiki at realm scope.
+- Discovering out-of-tree or monorepo sub-packages as members.
+- Session-start nudges, ship-time markers, or artifact freshness.
+- Creating, moving, or deleting a nested `wiki/` or changing its Git history.
 
 
 ## Success criteria
@@ -26,22 +23,16 @@ Design: `docs/design/wiki.md`.
 
 ### `atomic wiki scan`
 
-- [ ] `atomic wiki scan` with no flag scaffolds `./wiki/` from cwd; `--root=<path>` uses `<path>`. The positional slot is reserved for verbs (`scan`, `stale`); `--root` is a flag.
-- [ ] Scaffold creates `wiki/index.md`, `wiki/README.md`, the `wiki/AGENTS.md` and `wiki/CLAUDE.md` loader pair, `wiki/repos/`, `wiki/concerns/`, and runs `git init` in `wiki/` (skipped if already a git repo).
-- [ ] Members = directories with a `.git` entry (dir or worktree file) found by recursing the root, or only the roots matched by `[realm] repos` in the realm root's `<state-root>/atomic.toml` (`<root>/.atomic/atomic.toml` by default) when that list is non-empty; recursion stops at each repo boundary at or below the walk's starting directory (a declared root inside a member repo is still walked, unless another declared root contains it); the root itself is never a member even when it is a git repo; junk dirs (`node_modules`, `dist`, `build`, `target`, `vendor`, `.worktrees`, `tmp`, `.git`) and the `wiki/` dir are skipped. A bad `[realm] repos` entry warns on stderr and is skipped; the scan still exits 0. `scan` classifies by signals-presence only and never reads git `HEAD`.
-- [ ] Each member is classified `indexed` (has `docs/wiki/index.md`, or failing that the legacy `<state-root>/project/signals.md` under the member's state root, which `config.QuietStateRoots` resolves; when the ladder refuses, every populated candidate root is probed), `summarized` (no signals, but a summary exists on disk at `wiki/repos/<name>.md` or `wiki/repos/<name>/` containing at least one `.md`), or `pending` (neither) and recorded in a `<wiki-scan>` block with `path`, `status`, optional `signals`/`summary`. The open tag carries `root` and `generated` (date from injected clock). Membership + status only — no fingerprints in the block.
-- [ ] A member already recorded `summarized` whose summary file still exists keeps `summarized` on re-scan; otherwise status is re-derived (signals → `indexed`, then summary-on-disk → `summarized`, else `pending`). Disk discovery makes `summarized` reachable without a prior entry: `/refresh-wiki` writes summaries after its initial scan, and the next `atomic wiki scan` picks them up.
-- [ ] Re-running regenerates ONLY the `<wiki-scan>` block; a diff of `index.md` outside the block and of every file under `repos/`/`concerns/` is empty.
-- [ ] The `index.md` path is registered in `~/.atomic/wikis.md`, the registry's authority, first, then projected as a `<wikis>` block, a derived view of that file, into the global steering file of each target the install ledger enrolls (Claude's `CLAUDE.md` at its enrolled root, OMP's steering file; Codex has none), chosen by enrollment, never by harness detection. A ledger with no targets projects into an existing `<Claude config root>/CLAUDE.md` only (`CLAUDE_CONFIG_DIR` when set, else `~/.claude`); no Claude steering file is created without a Claude target. A projection failure leaves the `wikis.md` registration in place. Insertion into a steering file: block present (add line iff absent, dedup by normalized path), block absent (append after `</atomic>`, or EOF when none). A registry write never alters the `<atomic>` block (diff outside `<wikis>` is empty).
-- [ ] `scan` declares `scope = "realm"` in the realm root's `<state-root>/atomic.toml`, creating the file or inserting the key when absent. A file already declaring another scope, or one that fails to parse, is left byte-identical with a warning on stderr; the scan still registers the wiki, prints the handoff, and exits 0.
-- [ ] If `<root>/wiki/` has an `index.md` without a `<wiki-scan>` marker, or has no `index.md` and holds anything other than exactly what `wiki init --scope realm` writes, `scan` refuses with a non-zero exit and a message naming the path. Init writes the `AGENTS.md` scaffold plus a `CLAUDE.md` loader; a lone scaffold `CLAUDE.md` from an install that predates the pair is also accepted. An empty `wiki/` is refused. A `wiki/` holding only those unedited init files is scanned normally.
-- [ ] `scan` prints a stdout handoff: summary (`<N> repos · <M> indexed · <K> pending`), per-repo list (`<status> <path> [→ signals path]`), `NEXT STEPS` naming each `pending` repo. Labels stable (orientation for `/refresh-wiki`).
-- [ ] `scan` writes a managed `## Members` linked section into `index.md` inside a `<wiki-member-list>` region (`docs/spec/bucket-doc-management.md`), spliced idempotently like the `<wiki-scan>` block (content outside the region untouched): `indexed` → link to the repo's signals file found by classification (`../<repo>/docs/wiki/index.md`, or the legacy `../<repo>/.claude/project/signals.md`); `summarized` → link to the recorded summary path (`repos/<repo>.md`, or `repos/<repo>/` for a domain-split summary); `pending` → link to `../<repo>/`. The realm is browsable from `index.md` after a deterministic scan, no LLM pass required.
+- [ ] `atomic wiki scan [--root=<path>]` writes `<realm>/index.md` and declares realm scope. A root reached from a recognised realm descendant is still the target. It does not scaffold `wiki/`.
+- [ ] Member discovery stops at each `.git` boundary, excludes the root and old `wiki/`, and honors `[realm] repos`. The root index links `indexed` members to their repo wiki or legacy signals router and `pending` members to their directory. Old summaries do not affect status.
+- [ ] Scan updates managed membership and bucket regions and preserves authored prose. An existing regular index without generated regions is valid; a symlink or malformed generated region is not.
+- [ ] On the first explicit scan, carry existing applicable local bucket registrations forward when the root lacks its own. Never import registrations from an unverified or shared wiki link. Never modify the legacy source.
+- [ ] Register the canonical root index in `~/.atomic/wikis.md` and enrolled steering. Replace matching legacy registrations without disturbing other entries. If a detected scope or config error prevents declaring scope, report it without rewriting that configuration.
+- [ ] Print the member counts and statuses. Rebuild usable capture bucket indexes; for a bound realm, list verified linked and private buckets in the local index only.
 
 ### `atomic wiki linkify`
 
-- [ ] `atomic wiki linkify --root=<path>` is a user-runnable verb that renders path citations in wiki artifacts into file-relative markdown links: each `repos/<repo>(/<domain>).md` with base = `<realm>/<repo>` (repo read from the summary's `repo:` frontmatter); each `concerns/*.md` and the `index.md` narrative with base = realm root. Idempotent; fenced code blocks untouched; a `[text](path)` link is not an `@-ref`. Surfaced in `/atomic-help`.
-- [ ] `/refresh-wiki` runs a closing `atomic wiki scan` and then `atomic wiki linkify` after summaries and concerns are written, before the disposition report and the wiki commit.
+- [ ] Explicit `atomic wiki linkify` renders path citations in the root index and existing local legacy summaries and concerns. It does not scaffold directories or rewrite linked shared pages. Fenced code is untouched.
 
 ### `atomic signals scan --out`
 
@@ -50,46 +41,31 @@ Design: `docs/design/wiki.md`.
 ### `atomic wiki stale`
 
 - [ ] `atomic wiki stale [--root=<path>]` is read-only and exits `0` no drift / `1` drift / `2` error.
-- [ ] Reports membership/status drift only (re-walk vs the `<wiki-scan>` block). It reads no frontmatter, hashes no files, and runs no git.
-- [ ] stdout uses literal line prefixes: `DRIFT added <path>`, `DRIFT removed <path>`, `DRIFT status <path> <old>→<new>`. Exit 1 iff any line emitted.
+- [ ] Reports changes in membership and status against the root `<wiki-scan>` block. Reads no authored frontmatter, hashes no files, and runs no Git.
+- [ ] stdout uses `DRIFT added <path>`, `DRIFT removed <path>`, and `DRIFT status <path> <old>→<new>`. Missing index or absent scan region reports a missing baseline as drift without writing one. Malformed data reports an error.
 
-### `/refresh-wiki` + inferrer wiki mode
+### Scope boundaries
 
-- [ ] `/refresh-wiki [root]` follows the realm flow in `docs/spec/realm-wiki-drop-refresh.md` (criterion 10): scan; the one-time bucket offer and placeholder fill (`docs/spec/wiki-buckets.md`); the numbered pending-repo `/refresh-wiki` offer (axiom 4), with unselected pending repos summarized by the inferrer in wiki mode; a numbered list of existing summaries and concerns from which only the selected ones are re-authored (`all`, `none` accepted); a closing `atomic wiki scan`; `atomic wiki linkify`; a per-artifact disposition (`NEW` / `RE-AUTHORED` / `SKIPPED (not selected)` / `PLACEHOLDER (unfilled)`); and an automatic commit in the wiki repo.
-- [ ] `atomic-wiki-inferrer` wiki-output mode (caller-provided `target_repo` + `wiki_dir`): obtains the substrate via `atomic signals scan --out <tmp>` (never writing into `target_repo`), infers, writes the summary ONLY under `wiki_dir/repos/<repo>(/<domain>)`, skips @-ref wiring. Large repos domain-split; small repos single file. Reviewer-verified prompt constraints, not unit-tested.
-- [ ] The inferrer's default (non-wiki) mode is unchanged: existing signals tests stay green; reviewer confirms default-mode steps unchanged except for the additive branch.
-- [ ] If exactly one of `target_repo` / `wiki_dir` is supplied, the inferrer fails loud — refuses and names the missing arg rather than proceeding in default mode (prompt-level guard; the command always passes both, and no Go dispatch code exists, so reviewer-verified).
+- [ ] `atomic wiki init --scope realm` writes scope only. `/refresh-wiki` acts on a repo and does not run realm commands.
+- [ ] `atomic serve` uses the root index for realm navigation and does not use old shared index data as a membership baseline.
+- [ ] The root index stays local: sharing and incoming definitions refuse this path. Individual content paths are still shared explicitly.
 
 ### Checklist + gates
 
-- [ ] `make render` produces `commands/refresh-wiki.md` + re-renders `agents/atomic-wiki-inferrer.md`, no orphan; `make render && git diff --exit-code` clean.
-- [ ] `make -C atomic bundle && git diff --exit-code` clean.
-- [ ] `/atomic-help` discovers `/refresh-wiki` (topic row), the binary verbs `atomic wiki scan` / `atomic wiki stale` and `atomic signals scan --out` (cli topic), and the wiki feature (tour stage); help-coverage reports no `MISSING:`.
-- [ ] Bundle-source `CLAUDE.md` documents the feature but ships NO live `<wikis>` entries (grep returns none).
-- [ ] `go test ./...` green; `go vet ./...` clean; `gofmt -l .` empty (from `atomic/`).
+- [ ] Rebuild the embedded skill bundle and run the focused wiki, discovery, sharing, and serve tests.
+- [ ] Exercise a fresh realm and a legacy realm through the CLI with isolated user state.
 
 
 ## Approaches
 
 
-Adapted from `docs/design/wiki.md`.
-
-| # | Decision | Chosen |
-|---|----------|--------|
-| 1 | Registry | `~/.atomic/wikis.md`, projected as a `<wikis>` block into each enrolled target's steering, not `@-ref`'d |
-| 2 | No-signals explorer | `atomic-wiki-inferrer` wiki mode, fed by `signals scan --out` (substrate outside repo), output into the wiki, no new agent |
-| 3 | index.md | two-zone single file: `<wiki-scan>` block + narrative |
-| 4 | Concern synthesis | `/refresh-wiki` orchestrator; per-repo summaries by the inferrer |
-| 5 | Cross-realm refs | LLM-curated, linked via the registry — no CLI membership |
-| 6 | Knowledge routing | pointer to in-repo signals; summary only when absent |
-| 7 | Registry write | CLI writes `~/.atomic/wikis.md`, then splices `<wikis>` into each enrolled steering file |
-| 8 | Freshness | none tracked; `atomic wiki stale` reports membership drift, and the user picks which artifacts to re-author |
+See [the design](../design/wiki.md) for coexistence with legacy `wiki/`, local versus portable data, and reasons for rejecting the nested scaffold.
 
 
 ## Recommendation
 
 
-New `atomic/internal/wiki/` package mirroring `internal/signals/` (Options + injectable clock, idempotent body-compare write, shared repo-discovery walk for `scan`/`stale`; worktree-aware `os.Lstat` `.git` detection; block writes via the profile `## Environment` splice pattern). `atomic signals scan` gains `--out <dir>`. `/refresh-wiki` + the inferrer wiki mode are rendered artifacts; both auto-bundle.
+Reuse the same discovery walk for `scan` and `stale`, the existing managed regions for the root index, and the existing local binding for private and verified linked bucket registrations.
 
 
 ## Checkpoints
@@ -97,14 +73,10 @@ New `atomic/internal/wiki/` package mirroring `internal/signals/` (Options + inj
 
 | # | Checkpoint | Files/areas | Verifies |
 |---|------------|-------------|----------|
-| 1 | **wiki core**: discovery walk, classify, scaffold (dirs + README + git init), `<wiki-scan>` block idempotent narrative-preserving write, `summarized`-preservation, collision refusal | `atomic/internal/wiki/*.go` + tests | `go test ./internal/wiki/...` on fixtures (repos w/ & w/o signals, nested non-repo, junk dirs, root-is-repo excluded); re-run narrative diff-empty; `summarized` survives; both collision sub-cases error naming the path |
-| 2 | **registry + scan wiring**: `<wikis>` writer (3 cases + dedup + `<atomic>` untouched), `atomic wiki scan` dispatch + seam, stdout handoff | `atomic/internal/wiki/registry*.go`, `cmd/atomic/main.go` | `go test ./...`: idempotent registry, file/block creation cases, diff outside `<wikis>` empty, handoff with stable labels |
-| 3 | **`atomic signals scan --out`**: `--out` redirect (substrate outside repo, default unchanged) | `atomic/internal/signals/`, `cmd/atomic/main.go` + tests | `go test ./...`: `--out` writes outside repo + repo untouched; no-flag default unchanged (existing signals tests green) |
-| 4 | **`atomic wiki stale` membership drift**: re-walk vs the `<wiki-scan>` block; literal-prefix report + exit 0/1/2 | `atomic/internal/wiki/stale*.go`, `cmd/atomic/main.go` | `go test ./...`: no drift→0; added/removed member→`DRIFT added`/`DRIFT removed` + 1; pending→indexed flip→`DRIFT status`; missing wiki dir→2 |
-| 7 | **inferrer wiki mode**: caller-context branch — substrate via `signals scan --out`, write to `wiki_dir/repos/<repo>(/<domain>)`, skip @-ref wiring, never touch target repo, fail-loud partial args | `context/agents/atomic-wiki-inferrer.md` | body has the wiki-mode branch (substrate redirect, wiki output, skip wiring, don't-touch-target, fail-loud); `go test ./...` stays green; reviewer confirms default-mode unchanged |
-| 8 | **/refresh-wiki command**: scan, numbered pending-repo offer, inferrer dispatch, numbered re-author selection, closing scan, linkify, disposition output, automatic wiki commit | `context/commands/refresh-wiki.md` | `description` present; body names `atomic wiki scan`, both numbered selections, inferrer wiki-mode dispatch, linkify, disposition output, the wiki commit; an unselected artifact is reported `SKIPPED (not selected)` and left unmodified |
-| 9 | **contracts + discovery + docs**: `CLAUDE.md` feature + `<wikis>` contract + inferrer role; `/atomic-help` rows (`/refresh-wiki`, `atomic wiki scan`/`stale`, `signals scan --out`) + tour; merger-template preserve note; `README.md`; `docs/reference/commands.md` | `CLAUDE.md`, `templates/commands/atomic-help.md`→render, `templates/agents/atomic-claude-merger.md`→render, `README.md`, `docs/reference/commands.md` | help-coverage no `MISSING:`; `grep` for `/refresh-wiki`, `atomic wiki scan`, and `atomic wiki stale` in the help template all hit; no live `<wikis>` path in `CLAUDE.md`; `npm run docs:build` clean |
-| 10 | **bundle + signals** | `atomic/internal/embedded/**`, `docs/wiki/*` | `make -C atomic bundle` succeeds; `/refresh-wiki` → `docs/wiki/index.md` lists a `wiki` domain |
+| 1 | Index and membership | `atomic/internal/wiki` | Existing prose survives; malformed regions refuse writes; stale reports missing, added, removed, and changed member states without writing. |
+| 2 | Discovery and projection | `atomic/internal/wiki`, `where`, `codeintel`, `doctor` | A fresh root resolves without a nested wiki; an old registration upgrades on explicit scan. |
+| 3 | Commands and compatibility | `atomic/cmd/atomic`, `realmshare` | Init does not scaffold; legacy local registrations migrate without modifying their source; root index stays local through sharing. |
+| 4 | Browser navigation | `atomic/internal/serve` | Root landing uses `index.md`; member content and verified legacy links keep their access boundaries. |
 
 
 ## Agent roles
@@ -127,21 +99,13 @@ Three agent types run a refresh, and which type authors a page is a contract rat
 
 **Declared roots (`[realm] repos`).** When the realm root's `<state-root>/atomic.toml` (`.atomic` by default) sets a non-empty `[realm] repos`, discovery walks only the directories its entries match instead of `<root>`'s children; each matched directory is walked the same way, so a matched repo is itself a member. Each entry is a root-relative path expanded as a doublestar glob over the root; wildcards never descend into a symbolic link, and every hit that is or passes through one is skipped with a warning. A matched root nested in another is dropped, and a match that is `wiki/`, under it, or has a skip-set segment is dropped silently. A `"."` match walks the whole root. A matched directory inside a member repo is still a root unless another match contains it, so a repo nested below it becomes a member. Unset key, absent file, `repos = []`, or a read, parse, or decode error walk the whole root. Problems are warnings, never failures: an entry that matches nothing, is empty, is absolute or leaves the root, or is an invalid pattern is skipped; a hit that is a file, a symbolic link, a path through one, or unreadable is skipped, and the entry's directory hits are still walked; `repos = []`, a read, parse, or decode error, and an unknown `realm.*` key also warn. When every entry is skipped, there are no members. `scan` prints warnings as `atomic wiki scan: warning: <msg>` and `stale` as `atomic wiki stale: warning: <msg>`, both on stderr; neither changes stdout nor the exit code. A recorded member outside the declared roots is reported by `stale` as `DRIFT removed <path>`. User-facing semantics and the warning table: `docs/reference/atomic-toml.md`.
 
-**Classification.** Precedence: prior `summarized` + summary file present → keep `summarized`; else `indexed` iff `<repo>/docs/wiki/index.md` exists, or failing that the legacy `<repo>/.claude/project/signals.md`; else `summarized` iff a summary exists on disk (`wiki/repos/<name>.md`, or `wiki/repos/<name>/` containing at least one `.md`, where `<name>` is the member's base name); else `pending`. Signals win over a leftover summary — a repo that graduates to signals stays `indexed`. `scan` never reads `HEAD`.
+**Classification and rendering.** `indexed` means a repo wiki or legacy signals router exists; otherwise the member is `pending`. `<wiki-scan>` carries membership and status. `<wiki-member-list>` renders the links relative to the realm root.
 
-**`## Members` linked section.** A `<wiki-member-list>` region in `wiki/index.md`; a section still carrying the legacy `<!-- wiki-members:start -->` / `<!-- wiki-members:end -->` markers is rewritten to the region on the next scan. One link per member, derived from its `<wiki-scan>` status: `indexed` → the signals file classification found (`../<repo>/docs/wiki/index.md` or the legacy `../<repo>/.claude/project/signals.md`); `summarized` → the recorded `summary` path (`repos/<repo>.md` or `repos/<repo>/`); `pending` → `../<repo>/`. Spliced idempotently like the `<wiki-scan>` block; content outside the region untouched. Written by `atomic wiki scan` so the realm is browsable after a deterministic pass, no LLM required.
-
-**`atomic wiki linkify` (code).** Renders inline-code path citations into file-relative Markdown links using the [exact-spelling rule](signals-wiki-linkify.md#linkify-core-code). Bases per artifact: `repos/<repo>(/<domain>).md` uses `<realm>/<repo>` from the summary's `repo:` frontmatter; `concerns/*.md` and the `index.md` narrative use the realm root. It skips fenced code blocks and frontmatter and preserves existing links, subject to the shared linkify contract. A `[text](path)` link is not an `@`-reference. The verb appears in `/atomic-help`.
-
-**`<wiki-scan>` block.** Literal `<wiki-scan ...>` / `</wiki-scan>` boundary. Open attrs `root`, `generated` (injected clock — no wall-clock reads). One `<repo .../>` per member: `path`, `status`, optional `signals`/`summary`. No fingerprints. Target `wiki/index.md`; idempotent in-place; content outside untouched. `generated` records the last scan; nothing reads it as a freshness signal.
-
-**`<wikis>` block.** Registration writes `~/.atomic/wikis.md` first, then projects the block into each enrolled target's global steering file, selected from the install ledger without harness detection (Codex has none). A zero-target ledger projects into `<Claude config root>/CLAUDE.md` (`CLAUDE_CONFIG_DIR` when set, else `~/.claude`) only when it exists; nothing creates a Claude steering file without a Claude target. A failed projection keeps the `wikis.md` registration and exits non-zero. In each steering file: literal `<wikis>`/`</wikis>`, each tag alone on its line. Every reader and the writer match the tags as whole lines only, because the installed `<atomic>` block names `<wikis>` inline in prose before the real block. One `- <abs index.md path>` per wiki. Present → add iff absent (dedup by `filepath.Clean` of absolute entries, no symlink resolution), inserted just before the `</wikis>` line with the block's own line terminator, every other byte of the block kept, so a resolver that takes the first match keeps its earlier winner; absent → append after `</atomic>` (or EOF). `<atomic>` never touched. A relative block entry is never resolved against the working directory: it is not seeded, not matched, and always counts as a divergence. A block entry `~/.atomic/wikis.md` does not register is a divergence: `scan` leaves it in place, never imports it, and prints one stderr warning per entry naming the steering file, the authority, and the entry.
+**`<wikis>` projection.** Keep `~/.atomic/wikis.md` authoritative and enrollment-based projection derived. Change only the matching legacy path on migration. Continue reporting unresolved projection divergence rather than importing unrelated user entries.
 
 **`atomic signals scan --out <dir>`.** Writes the deterministic substrate under `<dir>` (`<dir>/docs/wiki/scan.md`) instead of under `<root>`. With `--out`, the scanned repo is never written to. Without it, unchanged.
 
-**`atomic wiki stale`.** Read-only. Exit `0`/`1`/`2`. Per-finding literal prefix: `DRIFT added <path>`, `DRIFT removed <path>`, `DRIFT status <path> <old>→<new>`. Exit 1 iff any line. Missing `wiki/`, missing `index.md`, or no `<wiki-scan>` block → exit 2.
-
-**Root collision.** `<root>/wiki/` exists and either `index.md` lacks the marker, or `index.md` is absent and the directory holds anything beyond the regular files `wiki init --scope realm` writes, byte-equal to what it wrote → refuse, non-zero exit, message names the path. Accepted init shapes: `AGENTS.md` equal to the realm scaffold plus `CLAUDE.md` equal to the loader document, or a lone `CLAUDE.md` equal to the scaffold. An empty `wiki/` is refused. A `wiki/` holding only init's unedited files is not a collision, so `init` followed by `scan` completes the scaffold.
+**Missing baseline.** Stale exits 1 without writing when there is no root index or scan region. An invalid root index path or malformed scan region exits 2.
 
 
 ## Risks
@@ -151,15 +115,23 @@ Three agent types run a refresh, and which type authors a page is a contract rat
 |------|-----------|------------|
 | Huge-tree recursion (home as root) | med | Stop at repo boundary + skip set (walk only; see `**` row) + start from children; README notes `root` is a project container. |
 | `**` in `[realm] repos` reads the whole subtree | med | Accepted: glob expansion runs before the repo-boundary and skip-set filters; the reference recommends fixed-depth `*`. |
-| `scan --out` regresses normal signals | med | `--out` is additive (default path unchanged); existing signals tests gate; checkpoint 3 covers it. |
-| Inferrer (wiki mode) writes into target repo | low | Substrate goes to `--out` (outside repo); mode-scoped don't-touch rule; reviewer checks. No write path into the repo remains. |
-| A summary or concern goes out of date unnoticed | med | Accepted: nothing tracks freshness. `/refresh-wiki` lists every existing artifact so the user can pick what to re-author. |
-| `<wikis>` clobbered by `atomic claude update` | low | Auto-preserved outside `<atomic>`; checkpoint 9 notes it in the merger template. |
-| Bundle-source `CLAUDE.md` ships a live `<wikis>` entry | low | Runtime-written to the installed CLAUDE.md only; checkpoint 9 grep-verifies. |
-| Re-run drops `summarized` → `pending` | med | Re-classification preserves `summarized` when the summary exists; checkpoint 1 covers it. |
+| `scan --out` regresses normal signals | med | `--out` is additive; the default path is unchanged. |
+| Legacy registrations are silently lost | med | Migrate applicable local entries on explicit scan, or fail with a diagnostic if migration data is malformed. |
+| Local paths are accidentally published | med | Reject the root index as either source or destination. Select portable bucket definitions by shared mapping. |
+| `<wikis>` changes on update | low | Keep the projection outside the managed `<atomic>` block and out of the shipped steering source. |
 
 
 ## Change log
+
+
+### 2026-11-29 — Use the realm root as the wiki
+
+
+**What changed:** The realm index lives at the root and remains local. Explicit scan migrates legacy local registrations; stale never scaffolds or refreshes. Repo refresh remains repo-only.
+
+**Why:** A separate wiki folder and Git repository duplicated the workspace boundary.
+
+**Superseded:** The nested scaffold, its summary classification, and the realm `/refresh-wiki` workflow.
 
 
 ### 2026-11-17 — Exact spelling for path citations

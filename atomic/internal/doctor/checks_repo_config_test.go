@@ -322,13 +322,7 @@ func TestCheckRepoConfig_WikisContradiction_AuthorityWinsOverProjection(t *testi
 
 	home := t.TempDir()
 	root := filepath.Join(home, "realm")
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	realmIndex := filepath.Join(root, "wiki", "index.md")
-	if err := os.WriteFile(realmIndex, []byte("# realm\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	realmIndex := filepath.Join(root, "index.md")
 	if _, err := wiki.NewWikiRegistry(home).Save([]string{realmIndex}); err != nil {
 		t.Fatalf("seed authority: %v", err)
 	}

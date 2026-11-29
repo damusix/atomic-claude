@@ -98,10 +98,10 @@ var wantDelegatedSubcommandMeta = []struct {
 	{[]string{"config", "path"}, "", "Print path to config.toml"},
 	{[]string{"config", "agents"}, "[--harness <claude|omp|codex|all>]", "Set per-agent model and effort for a harness interactively"},
 	// wiki subcommands
-	{[]string{"wiki", "scan"}, "", "Scaffold wiki/, scan repos, mark realm scope, register in ~/.atomic/wikis.md"},
+	{[]string{"wiki", "scan"}, "", "Update the realm's root index.md, mark realm scope, and register the index"},
 	{[]string{"wiki", "stale"}, "", "Report membership drift: exit 0 none, 1 drift, 2 error (DRIFT lines on stdout)"},
-	{[]string{"wiki", "linkify"}, "", "Linkify path tokens in wiki artifacts in-place"},
-	{[]string{"wiki", "init"}, "", "Write the steering loader pair and the scope marker for --scope repo|realm (idempotent)"},
+	{[]string{"wiki", "linkify"}, "", "Linkify paths in the realm index and existing local legacy wiki pages"},
+	{[]string{"wiki", "init"}, "", "Mark scope; repo scope also sets up docs/wiki steering"},
 	// wiki bucket (3-level)
 	{[]string{"wiki", "bucket", "add"}, "<name>", "Register a capture bucket; create its folder and index.md stub"},
 	{[]string{"wiki", "bucket", "list"}, "", "List registered buckets as name<TAB>path"},

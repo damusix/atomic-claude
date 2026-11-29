@@ -42,7 +42,7 @@ flowchart LR
 | Route | Returns |
 |-------|---------|
 | `GET /healthz` | Liveness probe, plain text `ok` |
-| `GET /api/page/<relpath>` | Rendered markdown as HTML-in-JSON, plus title, breadcrumb segments, `hasMermaid`. Empty relpath serves the scope landing (realm index, else [`README.md`](../../README.md)). A directory with no index file returns `{dir, entries}` |
+| `GET /api/page/<relpath>` | Rendered Markdown in JSON with title, breadcrumb segments, and `hasMermaid`. Empty relpath serves the realm root `index.md` in realm scope or `README.md` otherwise. A directory with no index returns `{dir, entries}`. |
 | `GET /api/file/<relpath>` | Chroma line-table HTML for a source file |
 | `GET /api/rail/<relpath>` | One payload: `properties`, `out`, `in`, `graphDataURL` |
 | `GET /api/nav` | Realm scope: the Realm, Repos, Concerns, Buckets, and External groups, with a membership-drift badge on a repo that `wiki.Stale` reports as drifted. Repo scope: docs file tree plus a Code placeholder |
@@ -50,7 +50,7 @@ flowchart LR
 | `GET /api/code/search?q=&only=&exclude=` | Federated symbol search, grouped per member. An unindexed member returns `indexed:false` with empty results, not an error |
 | `GET /api/search/stream?q=&src=` | SSE: one `md` event, one `code` event per member as its search completes, terminal `end` |
 | `GET /api/code/{node,callers,callees,impact,files,schema,file}` | Code-explorer JSON, backing the code modal and SQL schema view |
-| `GET /api/status` | Realm health: wiki membership drift (`staleRepos`, `allFresh`) plus code-index health |
+| `GET /api/status` | Membership drift (`staleRepos`, `allFresh`, and `missingBaseline` if unscanned) and code-index health. |
 | `GET /api/external` | External-link registry with first-seen dates |
 | `GET /api/plans[?member=<key>]` | One row per plan slug, aggregated across every git worktree of the target repo (realm root or a named member). `<key>` matches a member's `Prefix` first, its `Key` second — `findPlansMember` (`api_plans.go`) |
 | `GET /api/plans/page?worktree=<id>&path=<relpath>[&raw=1]` | One committed doc or bundle file, resolved by worktree id rather than the served root. `raw=1` streams the file's own bytes with `Content-Security-Policy: sandbox` (`sandbox allow-scripts` for an `.html`/`.htm` file) |
@@ -355,7 +355,7 @@ Docs:
 ## Coupling
 
 
-- **Wiki domain ([`docs/wiki/wiki.md`](wiki.md)).** The wiki domain owns realm sharing and source ownership. Serve consumes `realmshare.DocumentView` for bound-realm roots and bucket registrations; ordinary realm navigation still uses `wiki.ReadBucketEntries`. Serve also calls `wiki.Stale` and `wiki.ReadScanMembers`. The `DRIFT added|removed <path>` / `DRIFT status <path> <old>→<new>` line grammar is a wire format between them: `parseStaleLines` keys on the third field, so a change to it breaks `stale.go`, and with it the nav badges and `/api/status`. `plansMembers` also calls `wiki.ReadScanMembers` to enumerate every wiki-scanned member Plans can aggregate, alongside `realm.Resolve`'s declared members.
+- **Wiki domain ([`docs/wiki/wiki.md`](wiki.md)).** Serve reads realm membership through the local root index. `parseStaleLines` distinguishes per-member `DRIFT` lines from the missing-baseline line; only per-member lines create nav badges. `realmshare.DocumentView` authorizes explicit linked content and supplies verified bucket registrations.
 - **code-intel domain.** `serve` calls `realm.Resolve` for scope, opens per-member indexes through `engine.NewWithDBPath`, and talks to the engine only through the `CodeEngine` interface in `codeexplorer.go`. Adding a method there means every fake in `codeexplorer_fakes_test.go` grows too. `api_plans.go` reuses `realm.Resolve` and the `codeMember` type from `code_members.go` to build its member list, rather than defining a second one.
 - **bus domain.** `api_bus.go` imports `internal/bus` in-process, not as a subprocess, and uses `bus.JoinIdentity`, `bus.Dial`, `bus.EnsureDaemon`, and `bus.RoomLogPath`. The wire types `bus.Request`, `bus.Response`, `bus.Envelope`, `bus.RoomInfo`, `bus.Member`, and `bus.Error` cross the boundary with no translation layer, so their JSON shapes are also serve's contract with the `/bus` frontend. `bus.Error.Code` drives the HTTP status mapping.
 - **doctor domain.** `health.go` calls `doctor.RunCheckCodeIndexRealmWith` and `doctor.RunCheckCodeIndexWith` for the code-index half of `/api/status`. Separately, `atomic validate artifacts` lints `atomic serve` citations against the live Cobra tree, which `main.go` hands to `cliusage.SetRoot(rootCmd)` and `DeriveCommands` walks. The static `commands` slice in `cliusage.go` is the golden table `TestDeriveCommandsGolden` checks, so a new flag registered in Cobra also needs a matching golden entry or that test fails.

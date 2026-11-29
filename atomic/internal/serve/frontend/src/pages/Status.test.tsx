@@ -68,6 +68,20 @@ describe("Status page", () => {
     expect(screen.getByText("All fresh — realm is healthy.")).toBeInTheDocument();
   });
 
+  test("realm without a scan baseline: explains how to establish it", async () => {
+    mockFetchOnce({
+      isRealmScope: true,
+      wiki: { staleRepos: [], allFresh: false, missingBaseline: true },
+      index: { severity: "PASS", detail: "code index: 5 fresh", freshCount: 5, staleMembers: [], notIndexed: [] },
+    });
+
+    renderStatus();
+
+    await waitFor(() => expect(screen.getByText("atomic wiki scan")).toBeInTheDocument());
+    expect(screen.queryByText("membership drift")).not.toBeInTheDocument();
+    expect(screen.queryByText("All fresh — realm is healthy.")).not.toBeInTheDocument();
+  });
+
   test("repo scope: renders code-index health only, no wiki section", async () => {
     mockFetchOnce({
       isRealmScope: false,

@@ -97,7 +97,7 @@ Reuse the Git executable, native symlinks, the existing configuration directory 
 | Shared `realm.toml` in the clone. | Contains a stable non-time-based identity, format version, selected source-to-destination mappings, artifact kinds, relative bucket locations, and member repository definitions. It contains no absolute developer paths, private loader content, or credentials. |
 | `~/.atomic/realms/<name>/`. | Holds one developer's managed clone, with a configured remote and branch. Name collisions never reuse an unrelated repository. |
 | `<state-root>/realm-share.toml`. | Holds the local binding, trust acceptance, private bucket registrations, pending sharing operations, loader and native-artifact ownership receipts, symlink receipts, and backup locations. The existing state-root resolver chooses its parent directory. It is never shared or symlinked. |
-| Local realm root. | Remains the workspace and the base for relative paths, scope detection, wiki registration, agent instructions, and member repository discovery. |
+| Local realm root. | Remains the workspace and the base for relative paths, scope detection, agent instructions, and member discovery. Its `index.md` is local navigation and registration data, not an eligible shared path. |
 | Selected shared sources. | Team guidance, wiki content, capture paths, skills, commands, and agents use explicit file or directory symlinks. Root instruction loaders and native artifact parent directories remain local; only declared sources and owned per-artifact entries are shared or projected. |
 | Local symlink index. | Lists logical symlinked paths and tells the agent to use those roots for discovery. It names the local realm as the workspace; clone paths appear only in storage diagnostics and Git recovery instructions. |
 
@@ -105,9 +105,9 @@ A local realm binds to one managed clone. A clone binds to one local realm. A sh
 
 Sharing configuration means selecting portable definitions, not copying an entire harness settings directory. Joining downloads content without activating prompt artifacts, executing hooks or scripts, connecting MCP servers, or granting permissions. Linking team instructions and artifacts requires explicit trust acceptance; the preview distinguishes copied source content from native activation.
 
-Nested repositories are not recursively imported. The wiki is the supported content-import exception: copy its current content without `.git`, preserve the original wiki repository and history in the local backup, and explain that the new shared repository starts with a content snapshot. Other nested repositories require exclusion rather than implicit flattening.
+Nested repositories are not recursively imported. An existing legacy `wiki/` is the content-import exception: copy its current content without `.git`, preserve the original repository and history in the local backup, and explain that the shared repository starts with a snapshot. Other nested repositories require exclusion rather than implicit flattening.
 
-Realm `/refresh-wiki` requires an independent wiki repository. A linked `wiki/` is content in the managed checkout and has no independent Git history. Edits through the link reach the checkout; `atomic realm sync` exchanges them explicitly.
+`/refresh-wiki` belongs to member repositories. A linked legacy `wiki/` is optional content in the managed checkout, not the realm index. Edits through a link reach the checkout; `atomic realm sync` exchanges them explicitly.
 
 ### End-result realm usage
 
@@ -125,7 +125,7 @@ The team shares authored guidance and selected reusable artifacts. Each develope
         agents/reviewer.md         optionally shared agent definition
       .claude/                     local native entries, not a shared directory
       .omp/                        local native entries, not a shared directory
-      wiki/                        optionally shared wiki
+      index.md                     local member and bucket index, never published
       research/                    optionally shared bucket
 
 Atomic creates `AGENTS.local.md` locally when absent and keeps it out of the managed clone. Claude's local loader imports that file directly. The optional Atomic-owned `SessionStart` hook supplies validated team text separately.

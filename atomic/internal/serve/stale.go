@@ -10,7 +10,8 @@ import "strings"
 // staleSets is the raw output of parseStaleLines.
 type staleSets struct {
 	// Members is keyed by member path as the scan records it.
-	Members map[string]bool
+	Members         map[string]bool
+	MissingBaseline bool
 }
 
 // parseStaleLines silently skips malformed lines — a staleness check must
@@ -19,11 +20,18 @@ func parseStaleLines(output string) staleSets {
 	sets := staleSets{Members: map[string]bool{}}
 
 	for _, line := range strings.Split(output, "\n") {
+		if line == "DRIFT no realm index baseline" {
+			sets.MissingBaseline = true
+			continue
+		}
 		parts := strings.Fields(line)
 		if len(parts) < 3 || parts[0] != "DRIFT" {
 			continue
 		}
-		sets.Members[parts[2]] = true
+		switch parts[1] {
+		case "added", "removed", "status":
+			sets.Members[parts[2]] = true
+		}
 	}
 
 	return sets

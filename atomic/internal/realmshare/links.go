@@ -882,6 +882,9 @@ func localLinkWitness(root, state *os.Root, b Binding, link LinkReceipt) (os.Fil
 func (l *localLinks) selection(ctx context.Context, mapping Mapping) (linkSelectionReview, error) {
 	s := linkSelectionReview{Mapping: mapping}
 	name := mapping.Destination
+	if err := protectNestedRealmIndex(l.realm, name); err != nil {
+		return s, err
+	}
 	for _, active := range l.binding.Links {
 		if !pathsOverlap(active.Path, name) {
 			continue

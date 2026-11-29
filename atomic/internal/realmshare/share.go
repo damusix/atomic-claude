@@ -390,15 +390,19 @@ func (st *sharePlanState) initialDestination(realm *os.Root) error {
 
 func (st *sharePlanState) readInitialMetadata(realm *os.Root) error {
 	st.manifest.Version = manifestVersion
-	index, err := localWikiIndex(realm)
-	if err != nil || index == "" {
-		return err
-	}
-	st.binding.PrivateBuckets, err = readPrivateWikiBuckets(index)
+	var err error
+	st.binding.PrivateBuckets, err = ReadLocalBucketRegistrations(realm)
 	if err != nil {
 		return err
 	}
-	members, err := wiki.ReadScanMembers(index)
+	info, err := realm.Lstat(wiki.RealmIndexPath("."))
+	if os.IsNotExist(err) || err == nil && !info.Mode().IsRegular() {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	members, err := wiki.ReadScanMembers(wiki.RealmIndexPath(realm.Name()))
 	if err != nil {
 		return err
 	}
@@ -616,6 +620,9 @@ func CheckShareCandidate(realm *os.Root, name, state string) (Mapping, error) {
 		return Mapping{}, err
 	}
 	if err := checkShareWikiCase(realm, name); err != nil {
+		return Mapping{}, err
+	}
+	if err := protectNestedRealmIndex(realm, name); err != nil {
 		return Mapping{}, err
 	}
 	var kind MappingKind

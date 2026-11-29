@@ -689,17 +689,12 @@ func listRealmShareCandidates(root string, binding realmshare.Binding) ([]realmS
 		buckets[realmShareBucketPath(root, bucket.Path)] = true
 	}
 	if binding.RealmID == "" {
-		info, err := realm.Lstat("wiki")
-		if err == nil && info.IsDir() {
-			if info, err := realm.Lstat("wiki/index.md"); err == nil && info.Mode().IsRegular() {
-				entries, err := wiki.ReadBucketEntries(filepath.Join(root, "wiki", "index.md"))
-				if err != nil {
-					return nil, err
-				}
-				for _, bucket := range entries {
-					buckets[realmShareBucketPath(root, bucket.Path)] = true
-				}
-			}
+		entries, err := realmshare.ReadLocalBucketRegistrations(realm)
+		if err != nil {
+			return nil, err
+		}
+		for _, bucket := range entries {
+			buckets[realmShareBucketPath(root, bucket.Path)] = true
 		}
 	}
 

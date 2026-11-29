@@ -201,6 +201,45 @@ func TestRegisteredIndexPaths_FallsBackToLegacyBlock(t *testing.T) {
 	}
 }
 
+func TestRegisterAndProject_ReplacesOnlyMatchedLegacyEntries(t *testing.T) {
+	home := t.TempDir()
+	claudeMD := claudeMDPathFor(t, home)
+	registry := NewWikiRegistry(home)
+	root := filepath.Join(home, "realm")
+	legacy := filepath.Join(root, "wiki", "index.md")
+	canonical := filepath.Join(root, "index.md")
+	other := filepath.Join(home, "other", "wiki", "index.md")
+	projectionOnly := filepath.Join(home, "manual", "index.md")
+	authority := "# My realms\r\n<wikis>\r\n- " + other + "/\r\n<!-- keep -->\r\n- " + legacy + "\r\n- local/index.md\r\n</wikis>\r\n"
+	projection := "<wikis>\n- " + projectionOnly + "\n- " + legacy + "\n- " + other + "\n</wikis>\n"
+	dedupedProjection := "<wikis>\n- " + projectionOnly + "\n- " + canonical + "\n- " + other + "\n</wikis>\n"
+	files := []struct{ path, before, want string }{
+		{registry.Path(), authority, strings.Replace(authority, legacy, canonical, 1)},
+		{claudeMD, projection, strings.Replace(projection, legacy, canonical, 1)},
+		{filepath.Join(home, "omp", "AGENTS.md"), strings.Replace(dedupedProjection, "</wikis>", "- "+legacy+"\n</wikis>", 1), dedupedProjection},
+	}
+	for _, f := range files {
+		if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f.path, []byte(f.before), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for range 2 {
+		if err := RegisterAndProject(home, canonical, []string{claudeMD, files[2].path}); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			got, err := os.ReadFile(f.path)
+			if err != nil || string(got) != f.want {
+				t.Errorf("%s = %q (%v), want %q", f.path, got, err, f.want)
+			}
+		}
+	}
+}
+
 // makeIndex writes a scanned wikiDir/index.md and returns its path.
 func makeIndex(t *testing.T, wikiDir string) string {
 	t.Helper()
@@ -225,15 +264,16 @@ func TestWikiScan_SeedsAuthorityFromLegacyBlock(t *testing.T) {
 	}
 	claudeMD := filepath.Join(claudeHome, "CLAUDE.md")
 
+	root := t.TempDir()
 	legacy := []string{
 		makeIndex(t, filepath.Join(t.TempDir(), "one", "wiki")),
+		filepath.Join(root, "wiki", "index.md"),
 		makeIndex(t, filepath.Join(t.TempDir(), "two", "wiki")),
 	}
 	if err := os.WriteFile(claudeMD, []byte(buildWikisBlock(legacy)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "member", ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -241,8 +281,10 @@ func TestWikiScan_SeedsAuthorityFromLegacyBlock(t *testing.T) {
 	if code := wikiAction([]string{"scan", "--root=" + root}, home, steering(claudeMD), root, &buf); code != 0 {
 		t.Fatalf("wiki scan exit = %d:\n%s", code, buf.String())
 	}
-	scanned := makeIndex(t, filepath.Join(root, "wiki"))
-	want := append(append([]string{}, legacy...), scanned)
+	want := []string{legacy[0], filepath.Join(root, "index.md"), legacy[2]}
+	if _, err := os.Lstat(filepath.Join(root, "wiki")); !os.IsNotExist(err) {
+		t.Fatalf("legacy registration created a wiki directory: %v", err)
+	}
 
 	authority, err := NewWikiRegistry(home).Load()
 	if err != nil {
@@ -299,7 +341,7 @@ func scanCapturingStderr(t *testing.T, home, claudeMD string) (string, string) {
 	if code != 0 {
 		t.Fatalf("wiki scan exit = %d:\n%s", code, stderr)
 	}
-	return filepath.Join(root, "wiki", "index.md"), string(stderr)
+	return filepath.Join(root, "index.md"), string(stderr)
 }
 
 // A line the user added to the installed block after the authority existed is
@@ -414,19 +456,22 @@ func TestWikiScan_RelativeEntryIsNeverResolvedAgainstCwd(t *testing.T) {
 }
 
 // A CRLF block keeps its line terminator on inserted entries.
-func TestProjectWikis_InsertsWithTheBlockLineTerminator(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "CLAUDE.md")
-	if err := os.WriteFile(path, []byte("<wikis>\r\n- /a/index.md\r\n</wikis>\r\n"), 0o644); err != nil {
+func TestRegisterAndProject_InsertsWithTheBlockLineTerminator(t *testing.T) {
+	home := t.TempDir()
+	path := claudeMDPathFor(t, home)
+	a := filepath.Join(home, "a", "index.md")
+	b := filepath.Join(home, "b", "index.md")
+	if err := os.WriteFile(path, []byte("<wikis>\r\n- "+a+"\r\n</wikis>\r\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := ProjectWikis(path, []string{"/a/index.md", "/b/index.md"}); err != nil {
+	if err := RegisterAndProject(home, b, []string{path}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "<wikis>\r\n- /a/index.md\r\n- /b/index.md\r\n</wikis>\r\n"; string(got) != want {
+	if want := "<wikis>\r\n- " + a + "\r\n- " + b + "\r\n</wikis>\r\n"; string(got) != want {
 		t.Errorf("projection = %q, want %q", got, want)
 	}
 }

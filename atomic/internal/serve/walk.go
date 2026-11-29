@@ -17,11 +17,18 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 )
 
+type documentSource struct {
+	root  string
+	realm bool
+}
+
 type documentScope struct {
 	root       string
 	logical    string
 	rootInfo   os.FileInfo
 	bound      bool
+	restricted bool
+	indexRel   string
 	private    documentState
 	stateReady bool
 	roots      map[string]realmshare.DocumentRoot
@@ -29,19 +36,29 @@ type documentScope struct {
 }
 
 func loadDocumentScope(root string) documentScope {
-	logical, _ := filepath.Abs(root)
-	s := documentScope{root: resolveDir(root), logical: logical}
+	return (documentSource{root: root}).load()
+}
+
+func (d documentSource) load() documentScope {
+	logical, _ := filepath.Abs(d.root)
+	s := documentScope{root: resolveDir(d.root), logical: logical}
 	s.rootInfo, _ = os.Lstat(s.root)
-	view, roots, err := realmshare.DocumentView(root)
+	view, roots, err := realmshare.DocumentView(d.root)
 	s.bound = view.Bound || err != nil
+	s.restricted = d.realm || s.bound
+	if s.restricted {
+		s.indexRel = filepath.Base(wiki.RealmIndexPath(s.root))
+	}
 	s.bucketView = view
 	if len(roots) != 0 {
 		s.roots = make(map[string]realmshare.DocumentRoot, len(roots))
 		for _, mount := range roots {
-			s.roots[mount.Local] = mount
+			if mount.Local != s.indexRel && !strings.HasPrefix(mount.Local, s.indexRel+"/") {
+				s.roots[mount.Local] = mount
+			}
 		}
 	}
-	if s.bound {
+	if s.restricted {
 		s.private = make(documentState)
 		s.private.add(s.logical)
 		logical, canonical := strings.ToLower(s.logical), strings.ToLower(s.root)
@@ -72,6 +89,9 @@ func loadDocumentScope(root string) documentScope {
 				if _, inside := config.RepoRelative(canonical, managed); !inside {
 					managed = ""
 				}
+				if managed != "" {
+					s.private[managed] = true
+				}
 			}
 			s.stateReady = s.discoverState(realm, managed)
 			realm.Close()
@@ -84,11 +104,8 @@ func (s documentScope) buckets() []wiki.BucketEntry {
 	var entries []wiki.BucketEntry
 	for _, group := range [][]wiki.BucketEntry{s.bucketView.Shared, s.bucketView.Private} {
 		for _, bucket := range group {
-			rel, err := filepath.Rel(s.logical, bucket.Path)
-			if err != nil || !filepath.IsLocal(rel) {
-				rel, err = filepath.Rel(s.root, bucket.Path)
-			}
-			if err != nil || !filepath.IsLocal(rel) {
+			rel, ok := s.relative(bucket.Path)
+			if !ok {
 				continue
 			}
 			if path, ok := s.documentPath(rel); ok {
@@ -101,6 +118,53 @@ func (s documentScope) buckets() []wiki.BucketEntry {
 		}
 	}
 	return entries
+}
+
+func (s documentScope) relative(target string) (string, bool) {
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		return "", false
+	}
+	if rel, ok := config.RepoRelative(s.logical, abs); ok {
+		return filepath.ToSlash(rel), true
+	}
+	rel, ok := config.RepoRelative(s.root, abs)
+	return filepath.ToSlash(rel), ok
+}
+
+func (s documentScope) readRealmMembers(indexPath string) []wiki.Member {
+	if indexPath != "" {
+		rel, ok := s.relative(indexPath)
+		if !ok || rel != s.indexRel {
+			return nil
+		}
+	}
+	data, err := s.readFile(s.indexRel)
+	if err != nil {
+		return nil
+	}
+	return wiki.ParseScanMembers(data)
+}
+
+func (s documentScope) memberPrefix(rel string, allowMissing bool) (string, bool) {
+	path := filepath.FromSlash(rel)
+	if path == "." || !filepath.IsLocal(path) || path != filepath.Clean(path) {
+		return "", false
+	}
+	prefix := filepath.ToSlash(path)
+	if s.protected(prefix) {
+		return "", false
+	}
+	realm, ok := s.openRealm()
+	if !ok {
+		return "", false
+	}
+	found, err := lookupPathBelow(realm, prefix)
+	if err != nil {
+		return prefix, allowMissing && os.IsNotExist(err)
+	}
+	defer found.parent.Close()
+	return prefix, found.info.IsDir()
 }
 
 type documentState map[string]bool
@@ -190,7 +254,7 @@ func (s documentScope) protectedPath(path string) bool {
 }
 
 func (s documentScope) protected(rel string) bool {
-	if !s.bound {
+	if !s.restricted {
 		return false
 	}
 	if !s.stateReady || s.protectedPath(filepath.Join(s.root, filepath.FromSlash(rel))) {
@@ -302,25 +366,30 @@ func (s documentScope) pathBelow(root *os.Root, rel string, protect bool) (docum
 		root.Close()
 		return documentPath{}, false
 	}
+	path, err := lookupPathBelow(root, rel)
+	return path, err == nil
+}
+
+func lookupPathBelow(root *os.Root, rel string) (documentPath, error) {
 	for {
 		name, rest, more := strings.Cut(rel, "/")
 		info, err := root.Lstat(name)
 		if err != nil {
-			break
+			root.Close()
+			return documentPath{}, err
 		}
 		path := documentPath{root, name, info}
 		if !more {
-			return path, true
+			return path, nil
 		}
 		next, ok := path.openDir()
 		if !ok {
-			break
+			root.Close()
+			return documentPath{}, fs.ErrInvalid
 		}
 		root.Close()
 		root, rel = next, rest
 	}
-	root.Close()
-	return documentPath{}, false
 }
 
 func (s documentScope) mountPath(m realmshare.DocumentRoot) (documentPath, bool) {
@@ -331,7 +400,7 @@ func (s documentScope) mountPath(m realmshare.DocumentRoot) (documentPath, bool)
 	if !ok {
 		return documentPath{}, false
 	}
-	link, ok := s.pathBelow(realm, m.Local, s.bound)
+	link, ok := s.pathBelow(realm, m.Local, s.restricted)
 	if !ok {
 		return documentPath{}, false
 	}
@@ -398,19 +467,20 @@ func (s documentScope) locate(rel string) (documentPath, bool) {
 		if !ok {
 			return documentPath{}, false
 		}
-		return s.pathBelow(dir, suffix, s.bound)
+		return s.pathBelow(dir, suffix, s.restricted)
 	}
 	realm, ok := s.openRealm()
 	if !ok {
 		return documentPath{}, false
 	}
-	if path, ok := s.pathBelow(realm, rel, s.bound); ok {
-		if path.info.Mode()&fs.ModeSymlink == 0 {
+	if path, ok := s.pathBelow(realm, rel, s.restricted); ok {
+		mode := path.info.Mode()
+		if mode&fs.ModeSymlink == 0 && (rel != s.indexRel || mode.IsRegular()) {
 			return path, true
 		}
 		path.parent.Close()
 	}
-	if s.protected(rel) {
+	if s.restricted {
 		return documentPath{}, false
 	}
 	physical, ok := resolveContained(s.root, filepath.FromSlash(rel))
@@ -425,7 +495,7 @@ func (s documentScope) locate(rel string) (documentPath, bool) {
 	if !ok {
 		return documentPath{}, false
 	}
-	return s.pathBelow(realm, filepath.ToSlash(canonical), s.bound)
+	return s.pathBelow(realm, filepath.ToSlash(canonical), false)
 }
 
 // resolve provides a physical path for metadata only, not for reopening content.
@@ -491,7 +561,7 @@ func (s documentScope) walk(startRel string, visit func(rel, physical string, en
 	if shared {
 		ignoreRoot = startMount.Clone
 	}
-	ignores := loadGitIgnores(ignoreRoot, !s.bound)
+	ignores := loadGitIgnores(ignoreRoot, !s.restricted)
 	if shared {
 		sharedIgnores = ignores
 	}
@@ -516,6 +586,9 @@ func (s documentScope) walk(startRel string, visit func(rel, physical string, en
 				sharedIgnores = loadGitIgnores(mount.Clone, false)
 			}
 			return walk(rel, mounted, sharedIgnores, true, true)
+		}
+		if rel == s.indexRel && !info.Mode().IsRegular() {
+			return nil
 		}
 		var dir *os.Root
 		if info.IsDir() {

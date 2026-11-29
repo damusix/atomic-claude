@@ -14,18 +14,26 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/mdlink"
 )
 
-// LinkifyWiki rewrites every artifact under <root>/wiki/ in place. root is the
-// realm root, the directory holding wiki/.
+// LinkifyWiki links citations in the realm index and existing local historical pages.
 func LinkifyWiki(root string) error {
-	wikiDir := filepath.Join(root, "wiki")
-
-	indexPath := filepath.Join(wikiDir, "index.md")
-	if err := linkifyWikiFile(indexPath, root); err != nil {
+	if err := linkifyWikiFile(RealmIndexPath(root), root); err != nil {
 		return fmt.Errorf("wiki linkify index: %w", err)
 	}
 
+	wikiDir := filepath.Join(root, "wiki")
+	info, err := os.Lstat(wikiDir)
+	if os.IsNotExist(err) || err == nil && !info.IsDir() {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if isMarkedRealmRoot(wikiDir) {
+		return nil
+	}
+
 	concernsDir := filepath.Join(wikiDir, "concerns")
-	if err := linkifyDir(concernsDir, root, false); err != nil {
+	if err := linkifyConcernsDir(concernsDir, root); err != nil {
 		return fmt.Errorf("wiki linkify concerns: %w", err)
 	}
 
@@ -40,11 +48,8 @@ func LinkifyWiki(root string) error {
 // linkifyReposDir bases each summary on its own `repo:` frontmatter key,
 // skipping files that lack one.
 func linkifyReposDir(reposDir, root string) error {
-	entries, err := os.ReadDir(reposDir)
+	entries, err := readHistoricalDir(reposDir)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
 		return err
 	}
 
@@ -57,7 +62,7 @@ func linkifyReposDir(reposDir, root string) error {
 			}
 			continue
 		}
-		if !strings.HasSuffix(e.Name(), ".md") {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".md") {
 			continue
 		}
 		path := filepath.Join(reposDir, e.Name())
@@ -98,27 +103,16 @@ func repoBaseFromFile(path, root string) (string, error) {
 	return base, nil
 }
 
-func linkifyDir(dir, base string, recurse bool) error {
-	entries, err := os.ReadDir(dir)
+func linkifyConcernsDir(dir, base string) error {
+	entries, err := readHistoricalDir(dir)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
 		return err
 	}
 	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
 		path := filepath.Join(dir, e.Name())
-		if e.IsDir() {
-			if recurse {
-				if err := linkifyDir(path, base, recurse); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-		if !strings.HasSuffix(e.Name(), ".md") {
-			continue
-		}
 		if err := linkifyWikiFile(path, base); err != nil {
 			return fmt.Errorf("linkify %s: %w", path, err)
 		}
@@ -126,18 +120,29 @@ func linkifyDir(dir, base string, recurse bool) error {
 	return nil
 }
 
+func readHistoricalDir(dir string) ([]os.DirEntry, error) {
+	info, err := os.Lstat(dir)
+	if os.IsNotExist(err) || err == nil && !info.IsDir() {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadDir(dir)
+}
+
 // linkifyWikiFile writes back only on a real change, so mtimes stay put.
 func linkifyWikiFile(path, base string) error {
-	raw, err := os.ReadFile(path)
+	raw, err := readRealmIndex(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
 	}
-	linkified := mdlink.LinkifyFile(string(raw), path, base)
-	if linkified == string(raw) {
+	linkified := mdlink.LinkifyFile(raw, path, base)
+	if linkified == raw {
 		return nil
 	}
-	return os.WriteFile(path, []byte(linkified), 0o644)
+	return writeFileAtomic(path, []byte(linkified))
 }

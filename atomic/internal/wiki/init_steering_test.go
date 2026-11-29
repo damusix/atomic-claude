@@ -14,8 +14,8 @@ import (
 
 var (
 	loaderDoc    = string(bundlespec.ScopeSteering.LoaderDocument())
-	scaffoldDoc  = string(managedfile.BracketedBlockDocument([]byte(realmSteeringScaffold)))
-	scaffoldText = realmSteeringScaffold
+	scaffoldDoc  = string(managedfile.BracketedBlockDocument([]byte(scaffoldText)))
+	scaffoldText = "@index.md\n"
 )
 
 func steeringFile(t *testing.T, dir, name string) (string, bool) {
@@ -154,13 +154,13 @@ func TestInitSteeringPair_LoaderRewritesLegacyOrBlankClaudeMD(t *testing.T) {
 
 // The realm root pair carries no scaffold; its AGENTS.md holds capture sections,
 // so claude-md leaves it and the loader in place and says so.
-func TestConvertSteeringPair_RealmRootAndWiki(t *testing.T) {
+func TestConvertSteeringPair_RealmLeavesLegacyWikiUntouched(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	wikiDir := filepath.Join(root, "wiki")
-	putSteering(t, wikiDir, "AGENTS.md", realmSteeringScaffold)
+	putSteering(t, wikiDir, "AGENTS.md", scaffoldText)
 	putSteering(t, wikiDir, "CLAUDE.md", loaderDoc)
 	putSteering(t, root, "AGENTS.md", "## Capture surfaces\n")
 	putSteering(t, root, "CLAUDE.md", loaderDoc)
@@ -169,7 +169,7 @@ func TestConvertSteeringPair_RealmRootAndWiki(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectPair(t, wikiDir, "", scaffoldDoc)
+	expectPair(t, wikiDir, scaffoldText, loaderDoc)
 	if len(notes) != 1 || !strings.Contains(notes[0], root) {
 		t.Errorf("notes = %v, want one for the realm root pair, whose capture section is user text", notes)
 	}
@@ -178,7 +178,7 @@ func TestConvertSteeringPair_RealmRootAndWiki(t *testing.T) {
 	if _, _, err := ConvertSteeringPair(root, "realm", bundlespec.SteeringAgentsMD); err != nil {
 		t.Fatal(err)
 	}
-	expectPair(t, wikiDir, realmSteeringScaffold, "")
+	expectPair(t, wikiDir, scaffoldText, loaderDoc)
 	expectPair(t, root, "## Capture surfaces\n", "")
 }
 
@@ -249,10 +249,8 @@ func TestInitScopePair_FailsOnUnknownSteeringValue(t *testing.T) {
 	if err := os.WriteFile(path, []byte("[steering]\nclaude = \"nope\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for name, init := range map[string]func(string) ([]string, error){"repo": InitRepoScope, "realm": InitRealmScope} {
-		if _, err := init(root); err == nil || !strings.Contains(err.Error(), `steering.claude "nope"`) {
-			t.Errorf("%s: err = %v, want the named enum error", name, err)
-		}
+	if _, err := InitRepoScope(root); err == nil || !strings.Contains(err.Error(), `steering.claude "nope"`) {
+		t.Errorf("err = %v, want the named enum error", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "docs")); err == nil {
 		t.Error("a steering pair was scaffolded despite the bad value")

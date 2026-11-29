@@ -287,6 +287,9 @@ func validateSharedPath(name string) error {
 	if !portablePath(name) {
 		return fmt.Errorf("%q must be a portable relative path", name)
 	}
+	if containsPath("index.md", strings.ToLower(name)) {
+		return fmt.Errorf("path %q overlaps the local realm index", name)
+	}
 	for part := range strings.SplitSeq(name, "/") {
 		lower := strings.ToLower(part)
 		if strings.HasPrefix(lower, ".env.") || (lower == ".agents" && !containsPath(".agents", name)) {
@@ -388,7 +391,32 @@ func validateSourceLink(clone *os.Root, name string, sources map[string]sourceEn
 	return "", fmt.Errorf("symlink %q -> %q must resolve directly to declared content", name, target)
 }
 
+func protectNestedRealmIndex(realm *os.Root, name string) error {
+	if !pathsOverlap("wiki/index.md", name) {
+		return nil
+	}
+	top, _, _ := strings.Cut(name, "/")
+	info, err := realm.Lstat(top)
+	if os.IsNotExist(err) || err == nil && !info.IsDir() {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	child, err := filepath.Abs(filepath.Join(realm.Name(), top))
+	if err != nil {
+		return err
+	}
+	if root, found := config.FindScopeRoot(child, "realm"); found && root == child {
+		return fmt.Errorf("%q contains the local index of a nested realm", name)
+	}
+	return nil
+}
+
 func validateDestination(clone, realm *os.Root, mapping Mapping) error {
+	if err := protectNestedRealmIndex(realm, mapping.Destination); err != nil {
+		return err
+	}
 	info, err := lstatBelow(realm, mapping.Destination)
 	if os.IsNotExist(err) {
 		return nil

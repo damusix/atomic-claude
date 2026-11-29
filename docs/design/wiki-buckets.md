@@ -23,20 +23,19 @@ flowchart TD
   - Zero-dependency bucket tooling: `atomic wiki bucket add | list | doc | index | skill`, all Go.
   - Buckets carry **no semantics in code**: a bucket is a registered folder; its meaning lives in its own `index.md`.
   - An `index.md` in every folder of a bucket, rebuilt by code, so an agent descends one index at a time.
-  - `/refresh-wiki` offers bucket creation once per realm and prompts for the purpose lines the stubs leave blank.
 - Non-goals:
   - Per-bucket slash commands (`/wiki-from-research` etc.).
   - Hardcoded bucket names or per-name behavior (`research`/`notes`/`tickets` are prompt examples only).
   - Any relationship to `atomic followups` — buckets are arbitrary user folders; no shared tooling or taxonomy.
-  - Versioning capture content itself — buckets are working material; only the wiki repo is versioned.
+  - Choosing how the user versions capture content.
   - Any model pass over bucket content, and any fingerprint, manifest, or freshness state for a bucket.
 
 ## Concepts
 
 | Concept | Definition |
 |---------|-----------|
-| Bucket | User-named folder at the **realm root** (sibling of `wiki/`). Registered and indexed. Never nested inside `wiki/`. |
-| Registry | Machine: managed `<wiki-buckets>` block in `wiki/index.md` (code-owned, spliced like `<wiki-scan>`). Narrative: `## Capture surfaces` section in the realm root's `CLAUDE.md`, created with the file if absent, appended (existing content preserved) if present, written on first `bucket add`. The upward CLAUDE.md walk makes it visible to member-repo sessions too. |
+| Bucket | User-named capture folder at the realm root. |
+| Registry | An unbound registration lives in `<wiki-buckets>` at the root `index.md`. A bound realm uses private registrations and verified links. The local root index lists usable buckets in either case. |
 | Bucket index | `<bucket>/index.md`: purpose line plus a `## Conventions` block the user or model fills, and a code-generated `<bucket-docs>` listing. The only place a bucket's meaning exists. |
 | Folder index | Every folder below the bucket root also carries an `index.md` whose `<bucket-docs>` region lists its direct children: markdown files and subfolders, with title and description from frontmatter or the fallback ladder. Numbered folders list in numeric order. |
 | Item | A slug folder scaffolded by `bucket doc`: `<slug>/index.md` describes it, and its work lives in numbered stage folders starting at `01_raw/`. Raw material and the research built on it share one bucket. |
@@ -45,9 +44,8 @@ The folder and listing contract: `docs/spec/bucket-icm-structure.md` and `docs/d
 
 ## Business rules
 
-- Bucket names are user-defined; the only reserved name collision is `wiki` itself.
-- The bucket-creation offer fires once: `/refresh-wiki` on a realm with no `<wiki-buckets>` block prompts (with `research`/`notes`/`tickets` as examples); a decline is recorded in the block so the offer never re-nags. `atomic wiki bucket add` works any time after.
-- Code writes structure, the model writes meaning: `bucket add` stubs the `CLAUDE.md` section and bucket `index.md` with purpose placeholders; the `/refresh-wiki` offer flow prompts the model (asking the user where needed) to describe what each bucket is for in both places. Unfilled placeholders surface in the disposition output.
+- Bucket names are user-defined. `wiki` stays reserved for backward compatibility.
+- Add a bucket explicitly. The user or agent fills in its purpose and conventions; repo refresh does not offer realm buckets.
 - Code writes only the `<bucket-docs>` region of an existing `index.md`; text outside it survives every rebuild byte-for-byte.
 - `atomic wiki scan` rebuilds every bucket's indexes on each run, writing a file only when its content changes.
 
@@ -62,13 +60,19 @@ The folder and listing contract: `docs/spec/bucket-icm-structure.md` and `docs/d
 
 ## Recommendation
 
-**B.** The registry splice is the `<wiki-scan>` / `## Members` pattern in `atomic/internal/wiki/wiki.go`, and the listing reuses the frontmatter description ladder `DeriveMemberDescription` already applies to member summaries. Buckets stay plain folders: no state under `wiki/` beyond the registry entry, and nothing a rebuild cannot reproduce.
+**B.** Use managed regions for the realm's local listing and for each capture folder's index. Buckets stay plain folders, without generated knowledge pages or a separate wiki store.
 
 ## Open questions
 
 - Binary files in buckets (PDFs, images): not listed, since the index lists only markdown. Today the user describes them in the item's `index.md` or its `01_raw/index.md`. A `bucket describe` helper or OCR pass is out of scope.
 
 ## Change log
+
+### 2026-11-29 — Root index and explicit bucket creation
+
+
+Bucket registration and navigation use the realm root instead of a wiki subfolder. Repo refresh no longer offers buckets.
+
 
 ### 2026-10-19 — Buckets without synthesis, indexed at every level
 

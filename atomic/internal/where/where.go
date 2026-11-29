@@ -72,8 +72,8 @@ type Report struct {
 	CodeIndex  realm.Resolution
 }
 
-// Resolve computes the orientation report for cwd from ~/.atomic/wikis.md, else the
-// <wikis> block at claudeMDPath. An absent registry resolves to RealmNone, not an error.
+// Resolve computes the orientation report for cwd using scope markers and the
+// wiki registry. An absent marker and registry is not an error.
 func Resolve(cwd, claudeMDPath string) (Report, error) {
 	cwd = filepath.Clean(cwd)
 
@@ -153,10 +153,7 @@ func resolveRealmScope(cwd, claudeMDPath string) (RealmScopeReport, error) {
 	return classifyRealmPosition(cwd, loc.Root, loc.IndexPath, loc.Source)
 }
 
-// classifyRealmPosition is shared by the marker and registry paths so the two
-// can never classify the same directory differently. A realm marked before its
-// first /refresh-wiki needs no existence check: ReadScanMembers reports no
-// members rather than an error, so an unscanned realm degrades to orphaned.
+// An unscanned realm has no member list, so its descendants are orphaned.
 func classifyRealmPosition(cwd, realmRoot, indexPath string, source config.ScopeSource) (RealmScopeReport, error) {
 	if cwd == realmRoot {
 		return RealmScopeReport{Position: RealmRoot, RealmRoot: realmRoot, Source: source}, nil

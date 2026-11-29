@@ -201,9 +201,7 @@ func TestBuildLinkGraph_IncludesMemberStateRoot(t *testing.T) {
 		[]string{"member/.foo/f.md"})
 }
 
-// walkMarkdownFilesRecursive is unexported, so it is driven through the nav
-// handler in repo scope, whose docs group calls it on root/docs.
-func TestWalkMarkdownFilesRecursive_ExcludesHiddenAndSkipDirs(t *testing.T) {
+func TestRepoNav_ExcludesHiddenAndSkipDirs(t *testing.T) {
 	root := t.TempDir()
 
 	writeFile(t, filepath.Join(root, "docs", "guide.md"), "# Guide\n")

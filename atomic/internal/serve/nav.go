@@ -5,12 +5,10 @@ package serve
 import (
 	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/damusix/atomic-claude/atomic/internal/config"
 	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 )
 
@@ -26,7 +24,7 @@ type NavOptions struct {
 	// IsRealmScope false means repo/member scope: render the docs file tree.
 	IsRealmScope bool
 
-	// WikiIndexPath is required when IsRealmScope is true.
+	// WikiIndexPath defaults to the realm root index.
 	WikiIndexPath string
 
 	// StaleMembers is pre-computed and overridden by StalenessFn when both
@@ -53,20 +51,20 @@ func isSSETriggered(r *http.Request) bool {
 	return r.URL.Query().Get(sseLiveParam) != ""
 }
 
-// memberLinkRel returns a member's page target, mirroring the wiki index's
-// Members block so nav and index never disagree. It never guesses
-// "wiki/repos/<name>.md" — summaries exist only for summarized members, and
-// guessing produced 404s in the nav.
-func memberLinkRel(realmRoot string, m wiki.Member) string {
-	if m.SummaryPath != "" {
-		return "wiki/" + m.SummaryPath
-	}
+// memberLinkRel keeps a scan's router link within the member it describes.
+func (scope documentScope) memberLinkRel(prefix string, m wiki.Member) string {
 	if m.SignalsPath != "" {
-		if rel, err := filepath.Rel(realmRoot, m.SignalsPath); err == nil && !strings.HasPrefix(rel, "..") {
-			return filepath.ToSlash(rel)
+		if rel, ok := scope.relative(m.SignalsPath); ok && strings.HasPrefix(rel, prefix+"/") {
+			if _, ok := scope.resolve(rel); ok {
+				return rel
+			}
 		}
 	}
-	return filepath.ToSlash(m.Path) + "/"
+	repoIndex := prefix + "/docs/wiki/index.md"
+	if _, ok := scope.resolve(repoIndex); ok {
+		return repoIndex
+	}
+	return prefix + "/"
 }
 
 // navFolderNode is one directory in the nav tree. childOrder exists to keep
@@ -100,50 +98,6 @@ func buildNavFolderTree(paths []string) *navFolderNode {
 		}
 	}
 	return root
-}
-
-// walkMarkdownFiles returns the sorted *.md basenames directly in dir.
-func walkMarkdownFiles(dir string) []string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var names []string
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") && !hiddenFile(e.Name()) {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
-	return names
-}
-
-// walkMarkdownFilesRecursive returns sorted *.md paths relative to dir.
-func walkMarkdownFilesRecursive(dir string) []string {
-	var results []string
-	ignores := newGitIgnores(dir)
-	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if path != dir && ignores.skipWalkDir(path) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(d.Name(), ".md") || hiddenFile(d.Name()) || ignores.skipFile(path) {
-			return nil
-		}
-		rel, relErr := filepath.Rel(dir, path)
-		if relErr != nil {
-			return nil
-		}
-		results = append(results, filepath.ToSlash(rel))
-		return nil
-	})
-	sort.Strings(results)
-	return results
 }
 
 func (scope documentScope) navMarkdownFiles(dirRel string, recursive bool) []string {
@@ -188,62 +142,41 @@ type navGroupJSON struct {
 
 // buildRealmNavGroupsJSON builds the five realm-scope nav groups.
 func buildRealmNavGroupsJSON(opts NavOptions) []navGroupJSON {
-	scope := loadDocumentScope(opts.RealmRoot)
-	filesIn := func(rel string, recursive bool) []string {
-		if scope.bound {
-			return scope.navMarkdownFiles(rel, recursive)
-		}
-		dir := filepath.Join(opts.RealmRoot, filepath.FromSlash(rel))
-		if recursive {
-			return walkMarkdownFilesRecursive(dir)
-		}
-		return walkMarkdownFiles(dir)
-	}
-
+	scope := (documentSource{root: opts.RealmRoot, realm: true}).load()
 	groups := make([]navGroupJSON, 0, 5)
 
-	realmItems := []navNodeJSON{{Label: "index", RelPath: "wiki/index.md"}}
-	var members []wiki.Member
-	if scope.bound {
-		if _, ok := scope.resolve("wiki/index.md"); !ok {
-			realmItems = []navNodeJSON{}
+	realmItems := []navNodeJSON{}
+	if index, ok := scope.documentPath(scope.indexRel); ok {
+		if index.info.Mode().IsRegular() {
+			realmItems = append(realmItems, navNodeJSON{Label: "index", RelPath: scope.indexRel})
 		}
-		if rel, ok := realmNavRelative(opts.RealmRoot, scope.root, opts.WikiIndexPath); ok {
-			if data, err := scope.readFile(filepath.ToSlash(rel)); err == nil {
-				members = wiki.ParseScanMembers(data)
-			}
-		}
-	} else if opts.WikiIndexPath != "" {
-		members, _ = wiki.ReadScanMembers(opts.WikiIndexPath)
+		index.parent.Close()
 	}
+	members := scope.readRealmMembers(opts.WikiIndexPath)
 	groups = append(groups, navGroupJSON{Name: "Realm", Items: realmItems})
 
 	// A member with nothing to expand stays a flat leaf rather than a folder
 	// holding only its own index.
 	repoItems := make([]navNodeJSON, 0, len(members))
 	for _, m := range members {
-		name := filepath.Base(m.Path)
-		stale := opts.StaleMembers[m.Path]
-		landing := memberLinkRel(opts.RealmRoot, m)
-		if scope.bound {
-			if _, ok := scope.resolve(m.Path); !ok {
-				continue
-			}
-			if _, ok := scope.resolve(landing); !ok {
-				continue
-			}
+		prefix, ok := scope.memberPrefix(m.Path, !scope.bound)
+		if !ok {
+			continue
 		}
+		name := filepath.Base(prefix)
+		stale := opts.StaleMembers[m.Path]
+		landing := scope.memberLinkRel(prefix, m)
 
 		children := []navNodeJSON{{Label: "index", RelPath: landing}}
-		memberDocsRel := filepath.ToSlash(m.Path) + "/docs"
-		if docsFiles := filesIn(memberDocsRel, true); len(docsFiles) > 0 {
+		memberDocsRel := prefix + "/docs"
+		if docsFiles := scope.navMarkdownFiles(memberDocsRel, true); len(docsFiles) > 0 {
 			children = append(children, navNodeJSON{
 				Label:    "docs",
 				Children: folderTreeToJSON(memberDocsRel, docsFiles),
 			})
 		}
 		wikiRepoRel := "wiki/repos/" + name
-		if wikiFiles := filesIn(wikiRepoRel, true); len(wikiFiles) > 0 {
+		if wikiFiles := scope.navMarkdownFiles(wikiRepoRel, true); len(wikiFiles) > 0 {
 			children = append(children, navNodeJSON{
 				Label:    "wiki",
 				Children: folderTreeToJSON(wikiRepoRel, wikiFiles),
@@ -258,7 +191,7 @@ func buildRealmNavGroupsJSON(opts NavOptions) []navGroupJSON {
 	}
 	groups = append(groups, navGroupJSON{Name: "Repos", Items: repoItems})
 
-	concerns := filesIn("wiki/concerns", false)
+	concerns := scope.navMarkdownFiles("wiki/concerns", false)
 	concernItems := make([]navNodeJSON, 0, len(concerns))
 	for _, name := range concerns {
 		concernItems = append(concernItems, navNodeJSON{Label: stripMDExt(name), RelPath: "wiki/concerns/" + name})
@@ -269,28 +202,15 @@ func buildRealmNavGroupsJSON(opts NavOptions) []navGroupJSON {
 	if scope.bound {
 		buckets = scope.buckets()
 	} else {
-		buckets, _ = wiki.ReadBucketEntries(opts.WikiIndexPath)
+		buckets, _ = wiki.ReadRealmBucketEntries(opts.RealmRoot)
 	}
 	bucketItems := make([]navNodeJSON, 0, len(buckets))
 	for _, b := range buckets {
-		dir := b.Path
-		if dir == "" {
-			dir = filepath.Join(opts.RealmRoot, b.Name)
+		prefix, ok := scope.relative(b.Path)
+		if !ok || prefix == "." || scope.protected(prefix) {
+			continue
 		}
-		prefix := b.Name
-		base := opts.RealmRoot
-		if scope.bound {
-			base = scope.root
-		}
-		if rel, err := filepath.Rel(base, dir); err == nil {
-			prefix = filepath.ToSlash(rel)
-		}
-		var files []string
-		if scope.bound {
-			files = filesIn(prefix, true)
-		} else {
-			files = walkMarkdownFilesRecursive(dir)
-		}
+		files := scope.navMarkdownFiles(prefix, true)
 		bucketItems = append(bucketItems, navNodeJSON{
 			Label:    b.Name,
 			Children: folderTreeToJSON(prefix, files),
@@ -306,21 +226,6 @@ func buildRealmNavGroupsJSON(opts NavOptions) []navGroupJSON {
 	})
 
 	return groups
-}
-
-func realmNavRelative(root, canonicalRoot, target string) (string, bool) {
-	if target == "" {
-		return "", false
-	}
-	absRoot, rootErr := filepath.Abs(root)
-	absTarget, targetErr := filepath.Abs(target)
-	if rootErr != nil || targetErr != nil {
-		return "", false
-	}
-	if rel, ok := config.RepoRelative(absRoot, absTarget); ok {
-		return rel, true
-	}
-	return config.RepoRelative(canonicalRoot, absTarget)
 }
 
 // buildRepoNavGroupsJSON builds the repo-scope docs tree from the snapshot's

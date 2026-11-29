@@ -20,7 +20,8 @@ import (
 // WikiStaleResult is the parsed wiki membership-drift output.
 type WikiStaleResult struct {
 	// StaleRepos lists members with a DRIFT line.
-	StaleRepos []string
+	StaleRepos      []string
+	MissingBaseline bool
 }
 
 // IndexHealthResult is the parsed code-index health check.
@@ -68,7 +69,7 @@ func productionWikiStale(realmRoot string) WikiStaleResult {
 	// and the shell waits on both.
 	sets := navStalenessCache.get(realmRoot)
 
-	var result WikiStaleResult
+	result := WikiStaleResult{MissingBaseline: sets.MissingBaseline}
 	for path := range sets.Members {
 		result.StaleRepos = append(result.StaleRepos, path)
 	}
@@ -173,14 +174,15 @@ func healthDataFor(opts HealthOptions) healthData {
 		IsRealmScope: opts.IsRealmScope,
 		StaleResult:  staleResult,
 		IndexResult:  indexResult,
-		AllFreshWiki: len(staleResult.StaleRepos) == 0,
+		AllFreshWiki: !staleResult.MissingBaseline && len(staleResult.StaleRepos) == 0,
 	}
 }
 
 // apiWikiStatus is the /api/status "wiki" field.
 type apiWikiStatus struct {
-	StaleRepos []string `json:"staleRepos"`
-	AllFresh   bool     `json:"allFresh"`
+	StaleRepos      []string `json:"staleRepos"`
+	AllFresh        bool     `json:"allFresh"`
+	MissingBaseline bool     `json:"missingBaseline,omitempty"`
 }
 
 // apiIndexStatus is the /api/status "index" field.
@@ -257,8 +259,9 @@ func NewAPIStatusHandler(opts HealthOptions) http.Handler {
 			UptimeSeconds:   int64(Uptime().Seconds()),
 			IsRealmScope:    data.IsRealmScope,
 			Wiki: apiWikiStatus{
-				StaleRepos: nonNilStrings(data.StaleResult.StaleRepos),
-				AllFresh:   data.AllFreshWiki,
+				StaleRepos:      nonNilStrings(data.StaleResult.StaleRepos),
+				AllFresh:        data.AllFreshWiki,
+				MissingBaseline: data.StaleResult.MissingBaseline,
 			},
 			Index: apiIndexStatus{
 				Severity:     data.IndexResult.Severity,

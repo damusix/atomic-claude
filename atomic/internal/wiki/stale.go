@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // StaleResult codes mirror the signals stale convention.
@@ -18,29 +19,25 @@ const (
 // Stale writes one DRIFT line per member added, removed, or reclassified since
 // the <wiki-scan> block, returning 0 / 1 drift / 2 error. Read-only.
 func Stale(root string, out io.Writer) (int, error) {
-	wikiDir := filepath.Join(root, "wiki")
-	indexPath := filepath.Join(wikiDir, "index.md")
-
-	if _, err := os.Lstat(wikiDir); err != nil {
-		return StaleCodeError, fmt.Errorf("wiki/ not found at %s", wikiDir)
-	}
-
-	data, err := os.ReadFile(indexPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return StaleCodeError, fmt.Errorf("index.md not found at %s", indexPath)
-		}
+	indexPath := RealmIndexPath(root)
+	content, err := readRealmIndex(indexPath)
+	if err != nil && !os.IsNotExist(err) {
 		return StaleCodeError, fmt.Errorf("read index.md: %w", err)
 	}
-
-	block := extractBlockContent(string(data))
-	if block == "" {
-		return StaleCodeError, fmt.Errorf("no <wiki-scan> block in %s", indexPath)
+	block, err := findRealmBlock(content, "wiki-scan")
+	if err != nil {
+		return StaleCodeError, fmt.Errorf("%s: %w", indexPath, err)
+	}
+	if block.end == 0 {
+		fmt.Fprintln(out, "DRIFT no realm index baseline")
+		return StaleCodeStale, nil
+	}
+	recorded, err := parseScanBaseline(content[block.bodyStart:block.bodyEnd])
+	if err != nil {
+		return StaleCodeError, fmt.Errorf("%s: %w", indexPath, err)
 	}
 
-	recorded := parseBlockMembers(block)
-
-	current, warns, err := discoverMembers(root, wikiDir)
+	current, warns, err := discoverMembers(root, filepath.Join(root, "wiki"))
 	for _, w := range warns {
 		fmt.Fprintf(os.Stderr, "atomic wiki stale: warning: %s\n", w)
 	}
@@ -48,13 +45,10 @@ func Stale(root string, out io.Writer) (int, error) {
 		return StaleCodeError, fmt.Errorf("discover members: %w", err)
 	}
 
-	// Nil prior map: we want live classification, not preserved summarized
-	// state — the block already records what was claimed.
-	classified := classifyMembers(root, wikiDir, current, nil)
-
-	currentByPath := map[string]Member{}
+	classified := classifyMembers(root, current)
+	currentByPath := make(map[string]struct{}, len(classified))
 	for _, m := range classified {
-		currentByPath[m.Path] = m
+		currentByPath[m.Path] = struct{}{}
 	}
 
 	var lines []string
@@ -70,8 +64,8 @@ func Stale(root string, out io.Writer) (int, error) {
 			lines = append(lines, fmt.Sprintf("DRIFT added %s", m.Path))
 			continue
 		}
-		if rec.status != m.Status {
-			lines = append(lines, fmt.Sprintf("DRIFT status %s %s→%s", m.Path, rec.status, m.Status))
+		if rec != m.Status {
+			lines = append(lines, fmt.Sprintf("DRIFT status %s %s→%s", m.Path, rec, m.Status))
 		}
 	}
 
@@ -84,4 +78,43 @@ func Stale(root string, out io.Writer) (int, error) {
 		return StaleCodeStale, nil
 	}
 	return StaleCodeFresh, nil
+}
+
+func parseScanBaseline(body string) (map[string]string, error) {
+	recorded := map[string]string{}
+	for raw := range strings.Lines(body) {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		var path, status, signals, summary string
+		if !recordAttrs(line, "repo", func(key, value string) bool {
+			var field *string
+			switch key {
+			case "path":
+				field = &path
+			case "status":
+				field = &status
+			case "signals":
+				field = &signals
+			case "summary":
+				field = &summary
+			default:
+				return false
+			}
+			if *field != "" || value == "" {
+				return false
+			}
+			*field = value
+			return true
+		}) || !filepath.IsLocal(path) || path == "." ||
+			(status != "indexed" && status != "pending" && status != "summarized") {
+			return nil, fmt.Errorf("malformed <wiki-scan> entry: %q", line)
+		}
+		if _, duplicate := recorded[path]; duplicate {
+			return nil, fmt.Errorf("duplicate <wiki-scan> member %q", path)
+		}
+		recorded[path] = status
+	}
+	return recorded, nil
 }

@@ -115,8 +115,7 @@ func TestStale_AllFresh(t *testing.T) {
 	}
 }
 
-// Summaries, concerns, and bucket contents carry no freshness, so none of them
-// can make stale speak, even after the summarized repo's HEAD moves.
+// Altering legacy pages or bucket contents does not affect membership.
 func TestStale_IgnoresSummariesConcernsAndBuckets(t *testing.T) {
 	root := t.TempDir()
 	repoA := makeCommittedRepo(t, root, "repoA")
@@ -131,7 +130,7 @@ func TestStale_IgnoresSummariesConcernsAndBuckets(t *testing.T) {
 	if err := os.WriteFile(summary, []byte("## Summary\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runScan(t, root)
+	writeFile(t, root, "wiki/index.md", "<wiki-scan>\n<repo path=\"old\" status=\"pending\"/>\n</wiki-scan>\n")
 	addCommit(t, repoA)
 
 	concern := filepath.Join(wikiDir, "concerns", "cross-cutting.md")
@@ -293,20 +292,50 @@ func captureStderr(t *testing.T, fn func()) string {
 	return string(captured)
 }
 
+func TestStale_NoRootBaseline(t *testing.T) {
+	for _, kind := range []string{"absent", "authored", "legacy only"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			const authored = "# Our realm\n\nSee `<wiki-scan>` after an explicit scan.\n"
+			switch kind {
+			case "authored":
+				writeFile(t, root, "index.md", authored)
+			case "legacy only":
+				writeFile(t, root, "wiki/index.md", "<wiki-scan>\n</wiki-scan>\n")
+			}
+			var out bytes.Buffer
+			code, err := wiki.Stale(root, &out)
+			if code != 1 || err != nil || out.String() != "DRIFT no realm index baseline\n" {
+				t.Fatalf("Stale = (%d, %v), stdout %q; want informational drift", code, err, out.String())
+			}
+			if kind == "authored" {
+				if got := readIndexMD(t, root); got != authored {
+					t.Fatalf("authored index changed: %q", got)
+				}
+			} else if _, err := os.Lstat(indexMDPath(root)); !os.IsNotExist(err) {
+				t.Fatalf("Stale created a root index: %v", err)
+			}
+		})
+	}
+}
+
 func TestStale_HardError(t *testing.T) {
-	root := t.TempDir()
-
-	var buf bytes.Buffer
-	code, err := wiki.Stale(root, &buf)
-
-	if code != 2 {
-		t.Errorf("expected exit 2 (hard error), got %d", code)
-	}
-	if err == nil {
-		t.Errorf("expected non-nil error for hard-error path, got nil")
-	}
-	if buf.Len() != 0 {
-		t.Errorf("expected empty data buffer on hard-error path, got: %q", buf.String())
+	for _, damaged := range []string{
+		"<wiki-scan>\nno closing tag\n",
+		"<wiki-scan>\n<repo path=\"repo\"/>\n</wiki-scan>\n",
+	} {
+		t.Run(strings.TrimSpace(damaged), func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, "index.md", damaged)
+			var out bytes.Buffer
+			code, err := wiki.Stale(root, &out)
+			if code != 2 || err == nil || out.Len() != 0 {
+				t.Fatalf("Stale = (%d, %v), stdout %q; want a hard error only", code, err, out.String())
+			}
+			if got := readIndexMD(t, root); got != damaged {
+				t.Fatalf("damaged index changed: %q", got)
+			}
+		})
 	}
 }
 
@@ -332,43 +361,30 @@ func TestStale_LiteralPrefixes(t *testing.T) {
 
 func TestStale_ReadOnly(t *testing.T) {
 	root := t.TempDir()
-	repoA := makeCommittedRepo(t, root, "repoA")
-	writeSignalsMD(t, repoA, "# signals\n")
-
+	makeGitRepo(t, root, "repoA")
 	runScan(t, root)
-
-	wikiDir := filepath.Join(root, "wiki")
-
-	before := map[string]time.Time{}
-	_ = filepath.Walk(wikiDir, func(p string, fi os.FileInfo, err error) error {
-		if err != nil || fi.IsDir() {
-			return nil
-		}
-		before[p] = fi.ModTime()
-		return nil
-	})
-
-	makeCommittedRepo(t, root, "repoB")
-	staleCode, staleErr := wiki.Stale(root, &bytes.Buffer{})
-	if staleErr != nil {
-		t.Fatalf("Stale returned unexpected hard error: %v", staleErr)
+	index := indexMDPath(root)
+	before := readIndexMD(t, root)
+	stamp := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(index, stamp, stamp); err != nil {
+		t.Fatal(err)
 	}
-	if staleCode != 1 {
-		t.Errorf("expected exit 1 (stale) after adding repoB, got %d", staleCode)
+	if code, out := runStale(t, root); code != 0 || out != "" {
+		t.Fatalf("first Stale = %d, %q; want fresh", code, out)
 	}
 
-	_ = filepath.Walk(wikiDir, func(p string, fi os.FileInfo, err error) error {
-		if err != nil || fi.IsDir() {
-			return nil
-		}
-		mt, ok := before[p]
-		if !ok {
-			t.Errorf("new file appeared in wiki/ after Stale: %s", p)
-			return nil
-		}
-		if fi.ModTime() != mt {
-			t.Errorf("file %s was modified by Stale (before: %v, after: %v)", p, mt, fi.ModTime())
-		}
-		return nil
-	})
+	makeGitRepo(t, root, "repoB")
+	if code, out := runStale(t, root); code != 1 || out != "DRIFT added repoB\n" {
+		t.Fatalf("second Stale = %d, %q; want added member drift", code, out)
+	}
+	info, err := os.Stat(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(stamp) || readIndexMD(t, root) != before {
+		t.Fatal("Stale rewrote the realm index")
+	}
+	if _, err := os.Lstat(filepath.Join(root, "wiki")); !os.IsNotExist(err) {
+		t.Fatalf("scan or stale wrote a nested wiki: %v", err)
+	}
 }

@@ -111,7 +111,7 @@ func TestRealmCLIContinuousLifecycle(t *testing.T) {
 			filepath.Join(root, realmPrivateInstructions), filepath.Join(root, realmClaudeLoader))
 	}
 	aLocal := seedLocal(publisher, aHome, privateA)
-	wikiIndex := filepath.Join(publisher, "wiki", "index.md")
+	wikiIndex := filepath.Join(publisher, "index.md")
 	writeSteeringTestFile(t, wikiIndex, readSteeringTestFile(t, wikiIndex)+
 		fmt.Sprintf("\n<wiki-scan>\n  <repo path=%q status=\"indexed\"/>\n</wiki-scan>\n", filepath.Join(publisher, member)))
 

@@ -13,6 +13,7 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/bundlespec"
 	"github.com/damusix/atomic-claude/atomic/internal/config"
 	"github.com/damusix/atomic-claude/atomic/internal/harness"
+	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 )
 
 // agentsMDMinClaude is the first Claude Code release that reads AGENTS.md when
@@ -34,26 +35,45 @@ var claudeSiblingFiles = []string{"CLAUDE.md", filepath.Join(".claude", "CLAUDE.
 // reaches the harnesses that read it. The mode is the `[steering] claude` key.
 func checkSteering(opts Opts) Result {
 	root := opts.RepoRoot
+	var cwd string
 	if root == "" {
-		if cwd, err := os.Getwd(); err == nil {
-			if root = gitToplevelFn(cwd); root == "" {
-				root, _ = config.FindScopeRoot(cwd, "realm")
-			}
+		cwd, _ = os.Getwd()
+		if cwd != "" {
+			root = gitToplevelFn(cwd)
 		}
 	}
 	home := opts.Home
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
-	return RunCheckSteeringWith(root, home)
+	return runCheckSteering(root, cwd, home, opts.ClaudeMDPath)
 }
 
 // RunCheckSteeringWith checks root's steering mode against the files beside it,
 // the installed Claude, and the enrolled harnesses. Exported for testing.
 func RunCheckSteeringWith(root, home string) Result {
+	return runCheckSteering(root, "", home, "")
+}
+
+func runCheckSteering(root, cwd, home, claudeMDPath string) Result {
+	if root != "" {
+		cwd = root
+	}
+	var loc wiki.RealmLocation
+	if cwd != "" {
+		if claudeMDPath == "" && home != "" {
+			claudeMDPath = filepath.Join(config.ClaudeConfigDir(home), "CLAUDE.md")
+		}
+		loc, _, _ = wiki.FindRealm(cwd, claudeMDPath)
+	}
+	if root == "" {
+		root = loc.Root
+	}
 	if root == "" {
 		return Result{Severity: PASS, Detail: "no repository"}
 	}
+	absRoot, _ := filepath.Abs(root)
+	isRealm := loc.Root != "" && loc.Root == absRoot
 	mode, err := config.ResolveSteeringMode(home, root)
 	if err != nil {
 		return Result{Severity: WARN, Detail: err.Error(), Remediation: "set steering.claude to loader, agents-md, or claude-md"}
@@ -63,7 +83,7 @@ func RunCheckSteeringWith(root, home string) Result {
 	var info string
 	switch mode {
 	case bundlespec.SteeringAgentsMD:
-		for _, dir := range steeringPairDirs(root) {
+		for _, dir := range steeringPairDirs(root, isRealm) {
 			for _, name := range claudeSiblingFiles {
 				if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 					problems = append(problems, fmt.Sprintf("agents-md mode, but %s exists, so Claude skips %s", relTo(root, filepath.Join(dir, name)), relTo(root, filepath.Join(dir, "AGENTS.md"))))
@@ -79,7 +99,7 @@ func RunCheckSteeringWith(root, home string) Result {
 			problems = append(problems, fmt.Sprintf("agents-md mode, but Claude %s predates 2.1.277 and ignores AGENTS.md", version[0]))
 		}
 	case bundlespec.SteeringClaudeMD:
-		for _, dir := range steeringPairDirs(root) {
+		for _, dir := range steeringPairDirs(root, isRealm) {
 			claude, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md"))
 			if _, aerr := os.Stat(filepath.Join(dir, "AGENTS.md")); err == nil && aerr == nil && bundlespec.ScopeSteering.OwnsLoader(claude) {
 				problems = append(problems, fmt.Sprintf("%s stays in loader shape because its AGENTS.md holds user text", relTo(root, dir)))
@@ -112,12 +132,10 @@ func RunCheckSteeringWith(root, home string) Result {
 	return Result{Severity: PASS, Detail: detail}
 }
 
-// steeringPairDirs lists the directories that can hold a steering pair: the
-// repository or realm root, plus docs/wiki and wiki when they have an AGENTS.md.
-func steeringPairDirs(root string) []string {
+func steeringPairDirs(root string, isRealm bool) []string {
 	dirs := []string{root}
-	for _, sub := range []string{filepath.Join("docs", "wiki"), "wiki"} {
-		dir := filepath.Join(root, sub)
+	if !isRealm {
+		dir := filepath.Join(root, "docs", "wiki")
 		if _, err := os.Stat(filepath.Join(dir, "AGENTS.md")); err == nil {
 			dirs = append(dirs, dir)
 		}

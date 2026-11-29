@@ -54,8 +54,7 @@ type CodeGraphOptions struct {
 	RealmRoot string
 	// ClaudeMDPath lets realm.Resolve discover federation members.
 	ClaudeMDPath string
-	// WikiIndexPath locates self-indexed members; empty means
-	// <realmRoot>/wiki/index.md.
+	// WikiIndexPath locates self-indexed members; empty uses the realm index.
 	WikiIndexPath string
 	// EngineProvider nil takes DefaultEngineProvider.
 	EngineProvider EngineProvider

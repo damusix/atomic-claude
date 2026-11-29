@@ -10,7 +10,6 @@ package serve
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -82,12 +81,7 @@ func codeSearchGroups(
 	fn MemberSearchFn,
 	onGroup func(memberResult),
 ) []memberResult {
-	root := res.RealmRoot
-	if root == "" {
-		root = realmRoot
-	}
-	wikiIndexPath := filepath.Join(root, "wiki", "index.md")
-	members := filterMemberSet(discoverCodeMembers(res, realmRoot, wikiIndexPath), only, excl)
+	members := filterMemberSet(discoverCodeMembers(res, realmRoot, ""), only, excl)
 	return fanOutMembers(ctx, members, query, fn, onGroup)
 }
 

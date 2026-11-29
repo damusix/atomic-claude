@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/damusix/atomic-claude/atomic/internal/config"
+	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 )
 
 // TestPlansHandler_ServesRowsFromAggregator drives the real handler end to
@@ -62,7 +63,7 @@ func TestPlansHandler_UnknownMemberRejected(t *testing.T) {
 }
 
 // buildRealmFixture wires a minimal realm: a CLAUDE.md <wikis> block, a
-// wiki/index.md, and a .atomic/code.toml declaring one member per key. Each
+// root index, and a .atomic/code.toml declaring one member per key. Each
 // member path is its own git repo, since the aggregator enumerates worktrees
 // via `git worktree list`. Each member also gets its own docs/spec/<key>-slug.md
 // (a distinct slug per member, so a scoping test can tell rows apart) and its
@@ -73,8 +74,8 @@ func buildRealmFixture(t *testing.T, memberKeys ...string) (realmRoot, claudeMD 
 	realmRoot = t.TempDir()
 	claudeMD = filepath.Join(realmRoot, "CLAUDE.md")
 
-	writeFile(t, filepath.Join(realmRoot, "wiki", "index.md"), "# wiki\n")
-	writeFile(t, claudeMD, "# CLAUDE.md\n\n<wikis>\n- "+filepath.Join(realmRoot, "wiki", "index.md")+"\n</wikis>\n")
+	writeFile(t, wiki.RealmIndexPath(realmRoot), "# Realm\n")
+	writeFile(t, claudeMD, "# CLAUDE.md\n\n<wikis>\n- "+wiki.RealmIndexPath(realmRoot)+"\n</wikis>\n")
 
 	toml := ""
 	for _, key := range memberKeys {
@@ -148,8 +149,8 @@ func TestPlansHandler_MemberResolvesByPrefixWithKeyFallback(t *testing.T) {
 	requireGit(t)
 	realmRoot := t.TempDir()
 	claudeMD := filepath.Join(realmRoot, "CLAUDE.md")
-	writeFile(t, filepath.Join(realmRoot, "wiki", "index.md"), "# wiki\n")
-	writeFile(t, claudeMD, "# CLAUDE.md\n\n<wikis>\n- "+filepath.Join(realmRoot, "wiki", "index.md")+"\n</wikis>\n")
+	writeFile(t, wiki.RealmIndexPath(realmRoot), "# Realm\n")
+	writeFile(t, claudeMD, "# CLAUDE.md\n\n<wikis>\n- "+wiki.RealmIndexPath(realmRoot)+"\n</wikis>\n")
 
 	memberDir := filepath.Join(realmRoot, "repos", "api")
 	if err := os.MkdirAll(memberDir, 0o755); err != nil {

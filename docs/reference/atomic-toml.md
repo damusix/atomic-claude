@@ -57,7 +57,7 @@ idle_timeout = "30m"
 | Value | Means |
 |-------|-------|
 | `"repo"` | A single project. Written by `atomic repo init`. |
-| `"realm"` | A root holding several member repos plus a shared wiki. Written by `atomic wiki scan` and `atomic wiki init --scope realm`. |
+| `"realm"` | A workspace containing member repos and capture folders, with an optional root `index.md`. Written by `atomic wiki scan` and `atomic wiki init --scope realm`. |
 
 Discovery walks upward from the current directory to the filesystem root, taking the first marker of the kind it wants. It crosses `.git` boundaries deliberately, because a realm root sits above the repos it contains.
 

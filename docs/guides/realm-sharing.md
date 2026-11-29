@@ -1,6 +1,6 @@
 # Share a realm
 
-Share selected capture buckets and team guidance through Git while each developer works in their own realm. Start with a bucket written for the team, and keep your realm wiki local by default. Atomic links the selected paths to a separate Git checkout. Your member repositories, private instructions, and harness settings stay local.
+Share selected capture buckets, documents, and team guidance through Git while each developer works in their own realm. Atomic links the selected paths to a separate Git checkout. Your realm index, member repositories, private instructions, and harness settings stay local.
 
 ## Publish a team bucket and join the realm
 
@@ -40,7 +40,7 @@ For `share`, use the same paths, remote, and branch in both invocations. If an a
 
 ## Know which files you are editing
 
-This realm shares a team bucket, one document, and team guidance. Its wiki and private capture bucket stay local. The optional Claude files appear only when set up locally.
+This realm shares a team bucket, one document, and team guidance. The root index and private capture bucket stay local. The optional Claude files appear only when set up locally.
 
 ```text
 ~/work/acme/                                logical realm, not a Git checkout
@@ -54,7 +54,7 @@ This realm shares a team bucket, one document, and team guidance. Its wiki and p
 │   ├── realm-share.toml                    private binding, trust and receipts
 │   └── realm-share-backups/                 retained originals, when present
 ├── .agents/realm.md                        symlink to the team guidance
-├── wiki/                                   local realm wiki
+├── index.md                                local index of member repos and usable buckets
 ├── sops/                                   symlink to the shared team bucket
 ├── glossary.md                             symlink to one shared file
 ├── scratch/                                private capture bucket
@@ -76,12 +76,14 @@ Run `atomic where --json` for the realm's resolved `state_root` if you [use a di
 | A single file such as `glossary.md` | Only the selected file is shared. An editor that saves by renaming a new file over the final path can replace the symlink instead of updating the target. Use an editor that preserves the symlink. Check `status` to diagnose a replaced link. |
 | A path outside the selection | It stays local until you share it explicitly. Member repositories keep their own Git history and are neither imported nor synchronized. |
 
+Atomic does not allow the realm root `index.md` to be shared. It can contain links to private members and buckets. Select an authored document or capture folder instead.
+
 Open linked roots explicitly when searching. Generic recursive tools may skip directory symlinks; Atomic's wiki and browser views use declared roots and do not follow arbitrary nested links. Realm sharing requires native symlink support. Atomic stops if it cannot create or safely manage links; it does not substitute copies.
 
 ## Add another shared bucket later
 
 
-From the colleague's bound realm, register a second bucket. Fill in its purpose and conventions in `team-notes/index.md` and keep any private guidance local. Registration alone does not change the realm wiki or team instructions.
+From the colleague's bound realm, register a second bucket. Fill in its purpose and conventions in `team-notes/index.md` and keep any private guidance local. Registration alone does not change shared files or team instructions.
 
 ```sh
 atomic wiki bucket add team-notes
@@ -102,16 +104,14 @@ atomic realm link team-notes/
 
 `sync` receives the new mapping and bytes, and `status` shows the path as available but unlinked if its destination is free. Review it before linking. If you already have a private `team-notes/`, Atomic reports a collision and preserves its files and registration. Leave the received bucket unlinked until you have deliberately resolved the local name and path conflict. See [capture buckets](/reference/realm-wiki#capture-buckets) for registration and listing behavior.
 
-## Share a whole wiki only if it was built for the team
+## Existing shared `wiki/` folders
 
 
-Keep a wiki that summarizes personal notes or private repositories local. A wiki summary can quote a private note or describe a private repo even when the source path is excluded. Atomic shows you what will be published and does not redact prose. Deleting a published page does not remove it from Git history.
+An older realm can still use its existing `wiki/` as a content folder. It is not the realm index. Wiki pages can quote private notes or describe private repos, and Atomic does not redact prose or remove it from Git history.
 
-If you built `wiki/` for the team from approved sources, review the wiki's contents before selecting the directory. In an already bound realm, run `atomic realm share wiki/`. Colleagues run `atomic realm sync` and review `atomic realm link wiki/` before linking it. For an initial share, supply `--remote` as in the bucket example.
+If that existing folder was built for the team, review its contents before selecting `wiki/`. Colleagues run `atomic realm sync` and review `atomic realm link wiki/` before linking it. Use only team-approved sources for new content: eligible edits in that folder go through `sync` without a new selection.
 
-Use only team-approved sources for new wiki pages and summaries, too. `sync` publishes eligible edits in the shared wiki without a new path selection.
-
-For an independent wiki with a real `.git` directory, Atomic publishes a snapshot without `.git` and retains the original repository and its history in a local backup. Later shared edits belong to the managed checkout's history. `atomic realm unlink` can restore the original wiki repository.
+For an existing `wiki/` with a real `.git` directory, Atomic publishes a snapshot without `.git` and retains the original repository and its history in a local backup. Later shared edits belong to the managed checkout's history. `atomic realm unlink` can restore the original repository.
 
 
 ## Choose what a fresh agent session loads
@@ -140,7 +140,7 @@ Start a fresh session at the realm root. The registered harness, its version, an
 
 These startup and artifact claims describe the [recorded capabilities](https://github.com/damusix/atomic-claude/blob/main/atomic/internal/harness/capability.go) and model input observed in loopback fixtures. They do not establish a hosted model response or file-write access.
 
-Claude's optional startup hook does not grant write access. When Claude is enrolled, `claude` is on `PATH`, and you trust the selected `.agents/realm.md`, Atomic can register a local `SessionStart` hook. The hook reads validated team text; a local `CLAUDE.md` imports `AGENTS.local.md` for private guidance. If you enroll or install Claude after linking, review the instruction link again to add the hook without replacing a correct symlink. A wiki-only selection does not install a Claude loader or hook. Unlink removes Atomic's owned shared startup registration and keeps personal text and unrelated hooks.
+Claude's optional startup hook does not grant write access. When Claude is enrolled, `claude` is on `PATH`, and you trust the selected `.agents/realm.md`, Atomic can register a local `SessionStart` hook. The hook reads validated team text; a local `CLAUDE.md` imports `AGENTS.local.md` for private guidance. If you enroll or install Claude after linking, review the instruction link again to add the hook without replacing a correct symlink. Linking content alone does not install a Claude loader or hook. Unlink removes Atomic's owned shared startup registration and keeps personal text and unrelated hooks.
 
 ### Save permission to write through a link
 
