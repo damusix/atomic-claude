@@ -121,49 +121,38 @@ func TestInitRepoScope_NoopWhenFileExists(t *testing.T) {
 	}
 }
 
-func TestInitRealmScope_WritesIndexReference(t *testing.T) {
+func TestInitRealmScope_WritesOnlyScopeMarker(t *testing.T) {
 	root := t.TempDir()
 
 	created, err := InitRealmScope(root)
 	if err != nil {
 		t.Fatalf("InitRealmScope: %v", err)
 	}
-	wantPaths := []string{
-		filepath.Join(root, "wiki", "AGENTS.md"),
-		filepath.Join(root, "wiki", "CLAUDE.md"),
+	markerPath := config.RepoConfigPath(root)
+	if len(created) != 1 || created[0] != markerPath {
+		t.Fatalf("created = %v, want only %s", created, markerPath)
 	}
-	if len(created) != len(wantPaths) || created[0] != wantPaths[0] || created[1] != wantPaths[1] {
-		t.Errorf("created = %v, want %v", created, wantPaths)
+	if got, err := os.ReadFile(markerPath); err != nil || string(got) != "scope = \"realm\"\n" {
+		t.Errorf("scope marker = %q, %v", got, err)
 	}
-
-	agents, err := os.ReadFile(wantPaths[0])
-	if err != nil {
-		t.Fatalf("read %s: %v", wantPaths[0], err)
-	}
-	if string(agents) != "@index.md\n" {
-		t.Errorf("AGENTS.md content = %q, want %q", agents, "@index.md\n")
-	}
-
-	loader, err := os.ReadFile(wantPaths[1])
-	if err != nil {
-		t.Fatalf("read %s: %v", wantPaths[1], err)
-	}
-	if !strings.Contains(string(loader), "@AGENTS.md") {
-		t.Errorf("CLAUDE.md does not import the adjacent AGENTS.md:\n%s", loader)
+	for _, name := range []string{"wiki", "index.md", "AGENTS.md", "CLAUDE.md"} {
+		if _, err := os.Lstat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Errorf("init should not write %s: %v", name, err)
+		}
 	}
 }
 
-func TestInitRealmScope_NoopWhenFileExists(t *testing.T) {
+func TestInitRealmScope_PreservesPersonalSteering(t *testing.T) {
 	root := t.TempDir()
-	path := filepath.Join(root, "wiki", "CLAUDE.md")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	path := filepath.Join(root, "CLAUDE.md")
 	existing := "@index.md\n\nuser addition\n"
 	if err := os.WriteFile(path, []byte(existing), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
+	if _, err := InitRealmScope(root); err != nil {
+		t.Fatalf("InitRealmScope: %v", err)
+	}
 	created, err := InitRealmScope(root)
 	if err != nil {
 		t.Fatalf("InitRealmScope: %v", err)
@@ -250,23 +239,6 @@ func TestWikiInitAction_RealmScope_ViaCLI(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0, output:\n%s", code, buf.String())
 	}
 
-	agentsPath := filepath.Join(root, "wiki", "AGENTS.md")
-	agents, err := os.ReadFile(agentsPath)
-	if err != nil {
-		t.Fatalf("expected %s to exist: %v", agentsPath, err)
-	}
-	if string(agents) != "@index.md\n" {
-		t.Errorf("AGENTS.md content = %q, want %q", agents, "@index.md\n")
-	}
-	loaderPath := filepath.Join(root, "wiki", "CLAUDE.md")
-	loader, err := os.ReadFile(loaderPath)
-	if err != nil {
-		t.Fatalf("expected %s to exist: %v", loaderPath, err)
-	}
-	if !strings.Contains(string(loader), "@AGENTS.md") {
-		t.Errorf("CLAUDE.md does not import the adjacent AGENTS.md:\n%s", loader)
-	}
-
 	markerPath := config.RepoConfigPath(root)
 	markerGot, err := os.ReadFile(markerPath)
 	if err != nil {
@@ -339,52 +311,32 @@ func TestWikiInitAction_ScopeMarkerIdempotent(t *testing.T) {
 	}
 }
 
-func TestScan_ScaffoldsRealmClaudeMD(t *testing.T) {
+func TestScan_LeavesARealmWithoutNestedWiki(t *testing.T) {
 	root := t.TempDir()
 	opts := Options{Clock: func() time.Time { return time.Date(2026, 6, 6, 12, 0, 0, 0, time.UTC) }}
 
 	if _, err := Scan(root, opts); err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
-
-	agentsPath := filepath.Join(root, "wiki", "AGENTS.md")
-	agents, err := os.ReadFile(agentsPath)
-	if err != nil {
-		t.Fatalf("expected Scan to scaffold %s: %v", agentsPath, err)
-	}
-	if string(agents) != "@index.md\n" {
-		t.Errorf("AGENTS.md content = %q, want %q", agents, "@index.md\n")
-	}
-	loaderPath := filepath.Join(root, "wiki", "CLAUDE.md")
-	loader, err := os.ReadFile(loaderPath)
-	if err != nil {
-		t.Fatalf("expected Scan to scaffold %s: %v", loaderPath, err)
-	}
-	if !strings.Contains(string(loader), "@AGENTS.md") {
-		t.Errorf("Scan's CLAUDE.md loader does not import the adjacent AGENTS.md:\n%s", loader)
+	for _, name := range []string{"wiki", "AGENTS.md", "CLAUDE.md"} {
+		if _, err := os.Lstat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Errorf("Scan should not write %s: %v", name, err)
+		}
 	}
 }
 
 func TestScan_PreservesExistingRealmClaudeMD(t *testing.T) {
 	root := t.TempDir()
-	wikiDir := filepath.Join(root, "wiki")
 	opts := Options{Clock: func() time.Time { return time.Date(2026, 6, 6, 12, 0, 0, 0, time.UTC) }}
 
-	// First Scan creates wiki/index.md + wiki/CLAUDE.md.
-	if _, err := Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	// User edits the steering file after the first scan.
-	claudeMDPath := filepath.Join(wikiDir, "CLAUDE.md")
+	claudeMDPath := filepath.Join(root, "CLAUDE.md")
 	existing := "@index.md\n\nuser steering notes\n"
 	if err := os.WriteFile(claudeMDPath, []byte(existing), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// Re-scanning must not clobber the user's edit.
 	if _, err := Scan(root, opts); err != nil {
-		t.Fatalf("second Scan: %v", err)
+		t.Fatalf("Scan: %v", err)
 	}
 
 	got, err := os.ReadFile(claudeMDPath)
@@ -392,6 +344,6 @@ func TestScan_PreservesExistingRealmClaudeMD(t *testing.T) {
 		t.Fatal(err)
 	}
 	if string(got) != existing {
-		t.Errorf("Scan clobbered existing wiki/CLAUDE.md:\ngot:\n%s\nwant:\n%s", got, existing)
+		t.Errorf("Scan clobbered existing realm CLAUDE.md:\ngot:\n%s\nwant:\n%s", got, existing)
 	}
 }

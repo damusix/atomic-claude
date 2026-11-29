@@ -14,12 +14,12 @@ const NAV_FIXTURE: NavResponse = {
   name: "sample-realm",
   branch: "main",
   groups: [
-    { name: "Realm", items: [{ label: "index", relpath: "wiki/index.md" }] },
+    { name: "Realm", items: [{ label: "index", relpath: "index.md" }] },
     {
       name: "Repos",
       items: [
-        { label: "atomic-claude", relpath: "wiki/repos/atomic-claude.md", stale: true },
-        { label: "noorm", relpath: "wiki/repos/noorm.md" },
+        { label: "atomic-claude", relpath: "atomic-claude/docs/wiki/index.md", stale: true },
+        { label: "noorm", relpath: "noorm/docs/wiki/index.md" },
       ],
     },
     {
@@ -103,7 +103,7 @@ describe("NavTree", () => {
 
     await waitFor(() => expect(screen.getByText("index")).toBeInTheDocument());
     const link = screen.getByText("index").closest("a");
-    expect(link).toHaveAttribute("href", "/page/wiki/index.md");
+    expect(link).toHaveAttribute("href", "/page/index.md");
 
     const external = screen.getByText("External links registry").closest("a");
     expect(external).toHaveAttribute("href", "/external");

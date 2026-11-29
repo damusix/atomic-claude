@@ -7,12 +7,40 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/config"
 )
 
-// RealmLocation is a realm found for a directory. IndexPath is the realm's
-// wiki/index.md, present or not.
+// RealmLocation is a realm found for a directory and its canonical index.
 type RealmLocation struct {
 	Root      string
 	IndexPath string
 	Source    config.ScopeSource
+}
+
+// RealmIndexPath returns the canonical machine-local index for a realm.
+func RealmIndexPath(root string) string {
+	return filepath.Join(root, "index.md")
+}
+
+func legacyRealmIndexPath(root string) string {
+	return filepath.Join(root, "wiki", "index.md")
+}
+
+// RealmRootFromIndexPath interprets an absolute registry entry, including the
+// legacy wiki/index.md spelling. Neither index file needs to exist.
+func RealmRootFromIndexPath(indexPath string) (string, bool) {
+	indexPath, ok := entryPath(indexPath)
+	if !ok || filepath.Base(indexPath) != "index.md" {
+		return "", false
+	}
+	root := filepath.Dir(indexPath)
+	if filepath.Base(root) == "wiki" && !isMarkedRealmRoot(root) {
+		root = filepath.Dir(root)
+	}
+	return root, true
+}
+
+func isMarkedRealmRoot(dir string) bool {
+	root, found := config.FindScopeRoot(dir, "realm")
+	absolute, err := filepath.Abs(dir)
+	return err == nil && found && root == absolute
 }
 
 // FindRealm prefers the nearest scope="realm" marker above dir, falling back
@@ -21,7 +49,7 @@ func FindRealm(dir, claudeMDPath string) (RealmLocation, bool, error) {
 	if root, found := config.FindScopeRoot(dir, "realm"); found {
 		return RealmLocation{
 			Root:      root,
-			IndexPath: filepath.Join(root, "wiki", "index.md"),
+			IndexPath: RealmIndexPath(root),
 			Source:    config.ScopeSourceMarker,
 		}, true, nil
 	}
@@ -30,12 +58,15 @@ func FindRealm(dir, claudeMDPath string) (RealmLocation, bool, error) {
 	if err != nil {
 		return RealmLocation{}, false, err
 	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
 	for _, indexPath := range indexPaths {
-		root := filepath.Clean(filepath.Dir(filepath.Dir(indexPath)))
-		if IsUnder(dir, root) {
+		root, ok := RealmRootFromIndexPath(indexPath)
+		if ok && IsUnder(dir, root) {
 			return RealmLocation{
 				Root:      root,
-				IndexPath: indexPath,
+				IndexPath: RealmIndexPath(root),
 				Source:    config.ScopeSourceRegistry,
 			}, true, nil
 		}

@@ -3,7 +3,6 @@ package realm
 import (
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/damusix/atomic-claude/atomic/internal/config"
 	"github.com/damusix/atomic-claude/atomic/internal/wiki"
@@ -48,6 +47,9 @@ type Resolution struct {
 	// RealmRoot is empty outside realm scopes.
 	RealmRoot string
 
+	// WikiIndexPath is the read index selected by Resolve for a realm.
+	WikiIndexPath string
+
 	// Members holds every non-excluded member under ScopeRealmAll, the single
 	// matched member under ScopeRealmMember, and nil otherwise.
 	Members []MemberEntry
@@ -79,75 +81,51 @@ func (r Resolution) DBPath(key string) string {
 	return readPath(r.RealmRoot, state, key+".db")
 }
 
-// Resolve picks a scope from cwd and the wiki registry (authoritative
-// ~/.atomic/wikis.md, falling back to the <wikis> block at claudeMDPath). A
-// local index wins outright; otherwise cwd's position within a registered realm
-// decides. Sitting under a realm root but under no member is deliberately
-// ScopeNoIndex, guarding against a false realm match.
+// Resolve gives a local code index precedence over realm discovery. Under a
+// realm root, only the root and configured member paths have a realm scope.
 func Resolve(cwd, claudeMDPath string) (Resolution, error) {
 	cwd = filepath.Clean(cwd)
+	if abs, err := filepath.Abs(cwd); err == nil {
+		cwd = abs
+	}
 
 	dbPath := config.IndexDBPath(cwd)
 	if fileExists(dbPath) {
 		return Resolution{Scope: ScopeRepo}, nil
 	}
 
-	indexPaths, err := wiki.RegisteredIndexPaths(claudeMDPath)
-	if err != nil {
-		// An absent block or file comes back (nil, nil), so any error here is a
-		// real read failure and must not be mistaken for "no realms registered".
+	loc, found, err := wiki.FindRealm(cwd, claudeMDPath)
+	if err != nil || !found {
 		return Resolution{Scope: ScopeNoIndex}, err
 	}
 
-	for _, indexPath := range indexPaths {
-		// The realm root is the grandparent of wiki/index.md.
-		realmRoot := filepath.Clean(filepath.Dir(filepath.Dir(indexPath)))
+	cfg, err := LoadConfig(loc.Root)
+	if err != nil {
+		return Resolution{}, err
+	}
+	res, err := ForRealm(loc.Root)
+	if err != nil {
+		return Resolution{}, err
+	}
+	res.WikiIndexPath = loc.IndexPath
+	res.Config = cfg
 
-		if !isUnder(cwd, realmRoot) {
-			continue
-		}
-
-		cfg, cfgErr := LoadConfig(realmRoot)
-		if cfgErr != nil {
-			return Resolution{}, cfgErr
-		}
-		state, stateErr := stateRoot(realmRoot)
-		if stateErr != nil {
-			return Resolution{}, stateErr
-		}
-
-		if cwd == realmRoot {
-			res := Resolution{
-				Scope:     ScopeRealmAll,
-				RealmRoot: realmRoot,
-				Config:    cfg,
-				StateRoot: state,
-			}
-			if cfg != nil {
-				res.Members = nonExcluded(cfg.Members)
-			}
-			return res, nil
-		}
-
+	if cwd == loc.Root {
 		if cfg != nil {
-			for _, m := range cfg.Members {
-				memberAbs := filepath.Join(realmRoot, m.Path)
-				if isUnder(cwd, memberAbs) {
-					return Resolution{
-						Scope:     ScopeRealmMember,
-						RealmRoot: realmRoot,
-						Members:   []MemberEntry{m},
-						Config:    cfg,
-						StateRoot: state,
-					}, nil
-				}
-			}
+			res.Members = nonExcluded(cfg.Members)
 		}
-
-		// Under the realm root but under no member: not a realm query.
-		return Resolution{Scope: ScopeNoIndex}, nil
+		return res, nil
 	}
 
+	if cfg != nil {
+		for _, m := range cfg.Members {
+			if wiki.IsUnder(cwd, filepath.Join(loc.Root, m.Path)) {
+				res.Scope = ScopeRealmMember
+				res.Members = []MemberEntry{m}
+				return res, nil
+			}
+		}
+	}
 	return Resolution{Scope: ScopeNoIndex}, nil
 }
 
@@ -159,16 +137,6 @@ func nonExcluded(members []MemberEntry) []MemberEntry {
 		}
 	}
 	return out
-}
-
-// isUnder compares normalized path prefixes and does not resolve symlinks.
-func isUnder(child, parent string) bool {
-	child = filepath.Clean(child)
-	parent = filepath.Clean(parent)
-	if child == parent {
-		return true
-	}
-	return strings.HasPrefix(child, parent+string(filepath.Separator))
 }
 
 func fileExists(path string) bool {

@@ -8,11 +8,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/damusix/atomic-claude/atomic/internal/codeintel/realm"
 	"github.com/damusix/atomic-claude/atomic/internal/config"
+	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 )
 
 // A member whose state root refuses falls back to the federation db rather
@@ -73,14 +75,11 @@ func touchIndex(t *testing.T, repoRoot string) string {
 
 func writeWikiScan(t *testing.T, realmRoot string, memberPaths []string) string {
 	t.Helper()
-	idx := filepath.Join(realmRoot, "wiki", "index.md")
-	if err := os.MkdirAll(filepath.Dir(idx), 0o755); err != nil {
-		t.Fatalf("mkdir wiki: %v", err)
-	}
+	idx := wiki.RealmIndexPath(realmRoot)
 	var b []byte
 	b = append(b, []byte("# wiki\n\n<wiki-scan generated=\"2026-01-01\" root=\""+realmRoot+"\">\n")...)
 	for _, p := range memberPaths {
-		b = append(b, []byte("<repo path=\""+p+"\" status=\"summarized\" summary=\"wiki/repos/"+filepath.Base(p)+".md\">\n")...)
+		b = append(b, []byte("<repo path=\""+p+"\" status=\"pending\"/>\n")...)
 	}
 	b = append(b, []byte("</wiki-scan>\n")...)
 	if err := os.WriteFile(idx, b, 0o644); err != nil {
@@ -111,6 +110,33 @@ func TestDiscoverCodeMembers_SelfIndexedMember(t *testing.T) {
 	}
 	if m.Path != filepath.Join(realmRoot, "monorepo") {
 		t.Errorf("Path = %q, want the member repo root", m.Path)
+	}
+}
+
+func TestDiscoverCodeMembers_RejectsUnsafeRealmPaths(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "other")
+	touchIndex(t, outside)
+	touchIndex(t, filepath.Join(root, "valid"))
+	touchIndex(t, filepath.Join(root, ".atomic", "private"))
+	if err := os.Symlink("valid", filepath.Join(root, "alias")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("native symlinks unavailable: %v", err)
+		}
+		t.Fatal(err)
+	}
+	escape, err := filepath.Rel(root, outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := writeWikiScan(t, root, []string{"valid", "alias", ".atomic/private", escape, outside})
+	res := realm.Resolution{Scope: realm.ScopeRealmAll, RealmRoot: root, Members: []realm.MemberEntry{
+		{Key: "alias", Path: "alias"},
+		{Key: "escape", Path: escape},
+	}}
+	members := discoverCodeMembers(res, root, index)
+	if len(members) != 1 || members[0].Prefix != "valid" {
+		t.Fatalf("code members = %+v, want only valid", members)
 	}
 }
 

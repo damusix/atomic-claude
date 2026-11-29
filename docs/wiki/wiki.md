@@ -1,6 +1,6 @@
 ---
 type: Domain
-description: "Realm-scope wiki across member repos: discover and classify members, index capture buckets, register the realm, then an LLM pass for summaries."
+description: "Realm-scope indexing: discover and classify member repos, index capture buckets, and register the realm root."
 tags: [knowledge, codegen, cli]
 ---
 
@@ -22,7 +22,7 @@ A realm scan discovers member repositories before updating their listing. Bucket
 ```mermaid
 flowchart TD
     R["atomic wiki scan"] --> M["Discover member repos"]
-    M --> I["wiki/index.md"]
+    M --> I["Realm root index.md"]
     R --> B["Index capture buckets"]
     C["atomic wiki bucket index"] --> B
     B --> D["Bucket index.md"]
@@ -36,15 +36,15 @@ Existing realm summaries, concerns, and knowledge pages remain readable. Their i
 
 | Verb | Args and flags | Behavior |
 |------|----------------|----------|
-| `scan` | `--root` | Discover and classify local members, rebuild bucket indexes, write the realm scope marker, and register `wiki/index.md` locally and in enrolled steering. Scaffold and rewrite the wiki's scan and member regions only for an independent wiki. Warn on stderr about projected registry entries absent from the authority. Print a member handoff to stdout. |
-| `stale` | `--root` | Read-only membership-drift report: `DRIFT added\|removed\|status` lines. Exit 0 no drift, 1 drift, 2 hard error. |
-| `init` | `--scope repo\|realm`, `--root` | Write the scope marker in `<state-root>/atomic.toml`. Unless the realm wiki is already a verified shared link, write the scope's steering pair in the root's `[steering] claude` mode (see Steering pair modes). An unknown or unreadable mode fails the pair write. Report created or changed paths. Repo scope also re-renders the existing pointer cards and projects them to enrolled Claude and OMP targets. |
-| `linkify` | `--root` | Rewrite path citations under `wiki/` as relative markdown links. Idempotent; never touches fenced code. |
-| `bucket add <name>` | `--root` | Create or prepare a local bucket folder and build its index. An unbound realm uses its wiki's `<wiki-buckets>` registry and local steering; a bound realm records a private bucket in the binding instead. Refuses duplicate registrations. |
+| `scan` | `--root` | Discover and classify members, rebuild bucket indexes, and update the root `index.md`. Declare realm scope and register the local index. Print a member handoff. |
+| `stale` | `--root` | Read-only membership-drift report. Exit 0 when current, 1 for drift or a missing baseline, 2 on error. |
+| `init` | `--scope repo\|realm`, `--root` | Declare scope in `<state-root>/atomic.toml`. Repo init also prepares `docs/wiki/` steering and projects repo pointer cards. Realm init does not scaffold a wiki. |
+| `linkify` | `--root` | Render path citations in the root index and existing local legacy pages as relative Markdown links. |
+| `bucket add <name>` | `--root` | Prepare a bucket and build its indexes. Record it in the root registry if unbound or the private binding if bound. Refuse duplicate registrations. |
 | `bucket list` | `--root` | Print a `<name>\t<path>` line for each usable registration. Exit 0 when the list is empty. |
 | `bucket doc <bucket> <slug>` | `--root` | Scaffold the item folder `<bucket>/<slug>/index.md` plus its `<slug>/01_raw/index.md` stage, print the `<slug>/index.md` path, then rebuild the bucket's indexes. Refuses an existing `<slug>` path. |
 | `bucket skill <bucket>` | `--root` | Scaffold `<realm>/.claude/skills/<bucket>-management/SKILL.md`. No-op if present. |
-| `bucket index [<bucket>]` | `--root` | Rebuild `<bucket-docs>` in one bucket or each usable registered bucket. Refresh the realm `<wiki-bucket-list>` only when unbound. |
+| `bucket index [<bucket>]` | `--root` | Rebuild `<bucket-docs>` in one or all usable buckets and refresh the local `<wiki-bucket-list>`. |
 
 ### Realm sharing topology
 
@@ -70,7 +70,7 @@ flowchart TD
 |---------|-----------------|
 | Managed checkout, `~/.atomic/realms/<name>/` by default | Selected content and the shared Git history. `realm.toml` holds the format version, realm ID, clone-relative sources, realm-relative destinations and bucket registrations, and member definitions. Member definitions are not member repository contents. |
 | `<state-root>/realm-share.toml` | The local binding to a checkout, remote, and branch; private bucket registrations, trust and activation records, link receipts, backups and restoration records, pending operations, and cached sync state. |
-| Local realm | The workspace for member repos, private folders, and linked paths. `LinkedRoots` lists logical paths only when their declaration, source, and link witness agree. The backing checkout is storage, not the active realm. |
+| Local realm | The workspace for member repos, private folders, and linked paths. Its root `index.md` never goes to the managed checkout. `LinkedRoots` only exposes mappings whose declaration, source, and link witness agree. |
 
 ### Receiving a shared bucket
 
@@ -166,15 +166,12 @@ At fresh session startup, `realmshare.ClaimSyncReminder` checks the bound checko
 | `status [--json]` | Report available, linked, conflicting, and pending paths, drift, clone changes, and merge conflicts. Any reported remote tip, divergence, or last successful sync comes from local observations. Status does not fetch or write. |
 | `unlink` | Remove owned links and restore retained originals without overwriting replacements. Keep the binding, checkout, and recoverable work. A repeat with no links or pending work makes no path changes. |
 
-### Independent and linked wiki Git
+### Legacy wiki content
 
-| Operation | Independent `wiki/` | Verified linked `wiki/` |
-|-----------|--------------------|-------------------------|
-| Git history | Lives in `wiki/.git` when the user initializes a repository there. | Lives in the managed checkout. Editing through the link changes the checkout; `atomic realm sync` exchanges those changes. |
-| `atomic wiki scan` | Classifies members, scaffolds missing files, and writes the local scan and member regions. | Classifies local members for the handoff without using or rewriting the shared scan or member regions. Rebuilds usable bucket trees while protecting the shared wiki index, and still registers the local wiki path. |
-| `atomic wiki init --scope realm` | Writes the steering scaffold. | Reuses the wiki without scaffolding it. |
 
-The Git import exception applies only to an entire `wiki/` with a real `wiki/.git` directory. Atomic copies the current content without `.git` and keeps the original repository and history in the local backup. It rejects a wiki with a `.git` file, including a Git worktree, and rejects other nested Git repositories rather than flattening them. Publication strips the local scan and bucket regions from `wiki/index.md`; portable bucket definitions live in `realm.toml`.
+The root `index.md` is the realm index in both unbound and bound realms. An existing `wiki/` can still contain authored material but does not supply membership or shared bucket state.
+
+The Git import exception applies only to an entire legacy `wiki/` with a real `wiki/.git` directory. Atomic copies the content without `.git` and keeps the original repository and history in the local backup. It rejects a `.git` file and other nested Git repositories instead of flattening them. Publication strips local generated regions from a legacy `wiki/index.md`; portable bucket definitions live in `realm.toml`.
 
 ### Member discovery
 
@@ -202,40 +199,11 @@ Every `[realm] repos` problem is a warning, never a failure: `Scan` prints each 
 
 ### Member classification
 
-`classifyMembers` takes the first rule that matches, per member:
-
-| Order | Test | Status |
-|-------|------|--------|
-| 1 | The prior scan block said `summarized` and that summary file is still on disk | `summarized`, preserved |
-| 2 | `<member>/docs/wiki/index.md` exists, or the legacy `<state-root>/project/signals.md` exists under any of the member's state roots | `indexed` |
-| 3 | `wiki/repos/<name>.md` exists, or `wiki/repos/<name>/` holds at least one `.md` | `summarized` |
-| 4 | Nothing above matched | `pending` |
-
-Once a scan records a member as `summarized`, rule 1 keeps it there while its summary file exists, even after the member gains its own [`docs/wiki/index.md`](index.md):
-
-```mermaid
-stateDiagram-v2
-    %% source: docs/design/wiki.md, atomic/internal/wiki/wiki.go (classifyMembers)
-    [*] --> pending: no router, no summary
-    [*] --> indexed: docs/wiki/index.md or signals.md
-    [*] --> summarized: summary under wiki/repos/
-    pending --> summarized: summary written, next scan
-    pending --> indexed: member gains a router
-    summarized --> summarized: summary file still on disk
-    summarized --> indexed: summary removed, router present
-    summarized --> pending: summary removed, no router
-    indexed --> indexed: router still present
-    indexed --> summarized: router removed, summary present
-    indexed --> pending: router removed, no summary
-```
-
-Rule 2 outranks rule 3 only for a member not already recorded `summarized`: with both a router and a summary on disk it classifies `indexed`, and its summary file stays on disk unreferenced by the `<wiki-scan>` block.
+`classifyMembers` records `indexed` when the repo has `docs/wiki/index.md` or the legacy `<state-root>/project/signals.md`. Otherwise it records `pending`. The first status links to the router; the second links to the repo directory. Existing summaries do not determine a member's status.
 
 ### Buckets
 
-A bucket is a user-named capture folder, normally beside `wiki/`. Its doc index is derived; it has no freshness state. The registration source depends on whether the realm is bound.
-
-For an unbound realm, Atomic scaffolds the folder and registers it in the wiki and local steering. The author supplies the purpose and conventions.
+A bucket is a named capture folder in the realm. Its indexes are derived and have no freshness state. In an unbound realm, Atomic registers it in the root index and local guidance; the author supplies its purpose and conventions.
 
 ```mermaid
 flowchart TD
@@ -249,7 +217,7 @@ flowchart TD
 
 In an unbound realm, `addLegacyBucket` runs these writes in order, each gated on the one before:
 
-1. `RegisterBucket` validates the name and refuses one already in the `<wiki-buckets>` registry in `wiki/index.md`, writing nothing.
+1. `RegisterBucket` validates the name and refuses one already in the root index's `<wiki-buckets>` registry, writing nothing.
 2. The bucket folder and its `index.md` stub (`createBucketIndexStub`) are created.
 3. `spliceBucketEntry` adds `<bucket name="…" path="…"/>` to the registry.
 4. `captureSurfacesFile` picks the realm root's steering file, and `writeCaptureSurfacesSection` adds a `` - `<bucket>/index.md` `` bullet under `## Capture surfaces` there, or returns early when the section already names the bucket.
@@ -257,7 +225,7 @@ In an unbound realm, `addLegacyBucket` runs these writes in order, each gated on
 
 `captureSurfacesFile` takes the first of `AGENTS.md`, [`CLAUDE.md`](../../CLAUDE.md), and [`claude.md`](../../claude.md) at the realm root that already holds a `## Capture surfaces` heading; otherwise a [`CLAUDE.md`](../../CLAUDE.md) that does not import `@AGENTS.md` (`bundlespec.ScopeSteering.LoaderWithoutImport`); otherwise `ScopeSteering.GuidanceFile(mode)`, which is [`CLAUDE.md`](../../CLAUDE.md) under `claude-md` and `AGENTS.md` otherwise. `addLegacyBucket` resolves the mode before the steering write and exits 1 if resolution fails. Under `loader`, when the capture section lands on `AGENTS.md`, the action calls `initSteeringPair` unless it finds a Claude loader without the `@AGENTS.md` import. In that case it warns that the loader needs the import.
 
-`atomic wiki scan` and `atomic wiki bucket index` rebuild registered bucket trees and, in an unbound realm, refresh the realm `<wiki-bucket-list>`. In a bound realm, both use the private and verified linked bucket view; neither regenerates the wiki's bucket list. A named `bucket index` limits the tree rebuild to that bucket. Buckets get no inference pass.
+`atomic wiki scan` and `atomic wiki bucket index` rebuild usable bucket trees and refresh the local root's `<wiki-bucket-list>`. A bound realm uses its private registrations and verified linked buckets. A named `bucket index` limits the rebuild to that bucket.
 
 An item is a folder, not a file. `atomic wiki bucket doc` (`ScaffoldBucketDoc`) writes `<slug>/index.md` and `<slug>/01_raw/index.md` from the embedded templates, and later stages are numbered folders the user adds (`02_findings/`, `10_publish/`):
 
@@ -318,21 +286,18 @@ XML-tag regions (`<tag>…</tag>`) delimit every code-generated splice in a wiki
 | Region | Splicer | Malformed region |
 |--------|---------|------------------|
 | `wiki-member-list`, `<wiki-bucket-list>`, `<bucket-docs>` | `spliceManagedRegion` / `renderManagedRegion` in [`atomic/internal/wiki/managedregion.go`](../../atomic/internal/wiki/managedregion.go) | returns `errUnpairedRegion`, document unchanged |
-| `<wiki-scan>` | `rewriteScanBlock` in [`atomic/internal/wiki/wiki.go`](../../atomic/internal/wiki/wiki.go) | absent or malformed open tag appends a fresh block; a missing close tag truncates from the open tag to EOF |
-| `<wiki-buckets>` | `rewriteBucketsBlock` in [`atomic/internal/wiki/bucket_registry.go`](../../atomic/internal/wiki/bucket_registry.go) | a fresh block is appended |
+| `<wiki-scan>`, `<wiki-buckets>` | Root index membership and local registration regions | `scan` refuses malformed regions before writing |
 | `<wikis>` | `setWikisBlock` (authority) and `addToWikisBlock` (projection) in [`atomic/internal/wiki/registry.go`](../../atomic/internal/wiki/registry.go) | located by `findBareLineBlock`, whole-line tags only; an absent block is inserted after `</atomic>`, or at EOF |
 
 - A blank line on each side of the region content is mandatory, not cosmetic. CommonMark parses a tag alone on a line as an HTML block running to the next blank line, so unpadded content renders as raw text. `renderManagedRegion` is the only emitter of that padding; `rewriteScanBlock` adds none.
-- An unpaired `wiki-member-list` fails the scan: `writeMembersSection` returns the `errUnpairedRegion`, and `Scan` errors with `wiki scan: write members section`. An unpaired `<bucket-docs>` or `<wiki-bucket-list>` warns to stderr and the run continues.
-- The collision checks and scaffolding below apply to an independent wiki.
-- `atomic wiki scan` is idempotent: it rewrites only the managed regions. Content outside them, and everything under `repos/` and `concerns/`, is untouched. A fresh scan scaffolds `index.md`, [`README.md`](../../README.md), the steering pair (through `InitRealmScope`, only when `wiki/` holds no `AGENTS.md` or [`CLAUDE.md`](../../CLAUDE.md), per `hasSteeringFiles`), `repos/`, and `concerns/`, and `git init`s `wiki/`; it overwrites none of them when present, and reshaping an existing pair is left to `atomic repo init` and `atomic update`. When `atomic.toml` is malformed, the scan has already warned about it and writes the pair in `loader` shape; a readable file with an invalid `[steering] claude` value fails the scan.
-- Scan refuses a `wiki/` whose `index.md` lacks the `<wiki-scan>` marker, or which has no `index.md` and holds anything but what `wiki init --scope realm` writes, unedited. `onlyInitScaffold` accepts what `init` writes in any steering mode: an `AGENTS.md` equal to the realm scaffold beside a [`CLAUDE.md`](../../CLAUDE.md) equal to `bundlespec.ScopeSteering.LoaderDocument()` (`loader`), a lone `AGENTS.md` equal to the scaffold (`agents-md`), or a lone [`CLAUDE.md`](../../CLAUDE.md) equal to the scaffold wrapped in an Atomic block (`claude-md`) or to the bare scaffold, which an init from before the pair wrote. An empty `wiki/` is refused. The error names the path.
+- Scan validates the four managed regions in the root index before writing. An unpaired `<bucket-docs>` in a bucket warns to stderr and the scan continues.
+- `atomic wiki scan` preserves prose outside its managed regions and does not scaffold a nested wiki. The first explicit scan imports existing local legacy registrations when the root does not have them. An existing linked `wiki/` is not a local migration source.
 
 ### Membership drift
 
 `<wiki-scan>` carries `root` and `generated` on the open tag and records membership and status only. `generated` records the date of the last scan; nothing reads it as a freshness signal.
 
-`Stale` compares that block against a live `discoverMembers` plus `classifyMembers` call with a nil prior map, so rule 1 never applies to it. Discovery honors `[realm] repos` here too, so a recorded member outside the declared roots prints as `DRIFT removed <path>`, the same as a deleted repo. It reads no frontmatter, hashes no files, and runs no git.
+`Stale` compares the root index's recorded membership and statuses with live discovery. A member outside `[realm] repos` is removed just like a deleted repository. A missing baseline reports drift without creating one. The command reads no frontmatter, hashes no files, and runs no Git.
 
 `<wiki-buckets>` carries `<bucket name="…" path="…"/>` entries; a `declined="true"` attribute on the open tag records that the user declined the one-time bucket offer, and `spliceBucketEntry` removes it when a real bucket is added.
 
@@ -371,14 +336,14 @@ A directory belongs to a realm by its nearest marker first and by the registry o
 flowchart TD
     %% source: atomic/internal/wiki/realmroot.go (FindRealm, IsUnder), atomic/internal/wiki/registry.go (RegisteredIndexPaths)
     FR["FindRealm(dir,<br/>claudeMDPath)"] --> MK{"config.FindScopeRoot<br/>realm marker above?"}
-    MK -->|"yes"| M["ScopeSourceMarker<br/>root/wiki/index.md"]
+    MK -->|"yes"| M["ScopeSourceMarker<br/>root/index.md"]
     MK -->|"no"| RIP["RegisteredIndexPaths"]
     RIP --> U{"IsUnder(dir,<br/>entry's realm root)?"}
     U -->|"first match"| R["ScopeSourceRegistry"]
     U -->|"none"| NF["not found"]
 ```
 
-`FindRealm` returns a `RealmLocation` with `Root`, `IndexPath`, and `Source`. A registry entry's realm root is two directories above its `index.md`. `IsUnder` compares cleaned path prefixes and resolves no symlinks. [`atomic/internal/where/where.go`](../../atomic/internal/where/where.go) and [`atomic/internal/workflow/resolve.go`](../../atomic/internal/workflow/resolve.go) call it.
+`FindRealm` returns `Root`, `IndexPath`, and `Source`. The index is in the realm root. Discovery still understands legacy registrations; the next explicit scan updates the registry and steering to the root path. `IsUnder` uses cleaned path boundaries, not resolved symlinks.
 
 ### Pointer cards
 
@@ -419,7 +384,7 @@ A [`CLAUDE.md`](../../CLAUDE.md) is Atomic's own when its block equals the loade
 `atomic repo init` and `atomic update` convert the wiki pair and the root pair through `convergeSteeringMode`, after the realm code-index block moves. `atomic wiki init` converts the wiki pair only, through `initScopePair`. The `convergeSteeringMode` flow and its diagram belong to the harness domain ([`docs/wiki/harness.md`](harness.md)); the wiki-side steps are below.
 
 - **claude.ConvertScope**: runs only with a home directory, and reshapes only pairs that carry an `<atomic>` block; the harness domain owns it ([`docs/wiki/harness.md`](harness.md)).
-- **wiki.ConvertSteeringPair**: walks [`docs/wiki/`](.) (or `wiki/` in realm scope) and then the root, skipping a pair with neither file. The root pair has no scaffold, so under `claude-md` it never converts and only reports a note when `AGENTS.md` holds text. Under `loader` it is skipped when the root has no [`CLAUDE.md`](../../CLAUDE.md), so conversion never drops a loader into a repo that only has an `AGENTS.md`.
+- **wiki.ConvertSteeringPair**: visits [`docs/wiki/`](.) and the root for a repo; in a realm, it only considers the root. An empty pair does not get a loader. Existing unowned steering is not converted.
 - **Output**: each changed path prints `steering (<mode>): updated <path>`, each note `steering (<mode>): <note>`.
 
 ## Where it lives
@@ -440,11 +405,11 @@ A [`CLAUDE.md`](../../CLAUDE.md) is Atomic's own when its block equals the loade
 
 | Path | Role |
 |------|------|
-| [`atomic/internal/wiki/wiki.go`](../../atomic/internal/wiki/wiki.go) | `Scan(root, Options)`: `discoverMembers`, `classifyMembers`, and bucket index rebuild. For an independent wiki it checks collisions, parses prior entries, scaffolds, and writes the scan block and member list. `Options.Clock` is injectable for deterministic tests. Also holds `onlyInitScaffold`, `DeriveMemberDescription`, and the legacy-marker migration. |
+| [`atomic/internal/wiki/wiki.go`](../../atomic/internal/wiki/wiki.go) | `Scan(root, Options)` discovers and classifies members, updates the root index, and rebuilds capture folder indexes. `Options.Clock` is injectable. |
 | [`atomic/internal/wiki/stale.go`](../../atomic/internal/wiki/stale.go) | `Stale(root, out)`: membership drift only, printing `discoverMembers` warnings to stderr, and the `StaleCode*` exit constants. |
 | [`atomic/internal/wiki/scan_members.go`](../../atomic/internal/wiki/scan_members.go) | `ReadScanMembers`: lists members from the `<wiki-scan>` block without a filesystem walk. |
 | [`atomic/internal/wiki/managedregion.go`](../../atomic/internal/wiki/managedregion.go) | The XML-tag region primitive behind the `wiki-member-list`, `<wiki-bucket-list>`, and `<bucket-docs>` splices. |
-| [`atomic/internal/wiki/linkify.go`](../../atomic/internal/wiki/linkify.go) | `LinkifyWiki`. Base resolution: `repos/**` uses each summary's `repo:` frontmatter, `concerns/*.md` and `index.md` use the realm root. |
+| [`atomic/internal/wiki/linkify.go`](../../atomic/internal/wiki/linkify.go) | `LinkifyWiki` resolves root index citations and citations in existing local legacy summaries or concerns. |
 
 ### Realm sharing
 
@@ -476,7 +441,7 @@ A [`CLAUDE.md`](../../CLAUDE.md) is Atomic's own when its block equals the loade
 | [`atomic/internal/wiki/registry.go`](../../atomic/internal/wiki/registry.go) | `WikiRegistry`, the `~/.atomic/wikis.md` authority; `RegisterAndProject`; `ProjectWikis`, `ProjectionOnlyEntries`, `ProjectionConflict`, and `RegisteredIndexPaths`; `conventionalHome`; `findBareLineBlock`; `PrintHandoff`, the scan stdout contract. Also holds `writeFileAtomic`, the temp-file-and-rename writer behind the region splices, the bucket scaffolds, the steering pair, the registry, and the pointer cards. |
 | [`atomic/internal/wiki/staleness.go`](../../atomic/internal/wiki/staleness.go) | `ReadWikiIndexPaths` and `blockEntries`: read the `<wikis>` block of any file (the authority or a projection) as written, matching whole-line tags only. |
 | [`atomic/internal/wiki/realmroot.go`](../../atomic/internal/wiki/realmroot.go) | `FindRealm`, `RealmLocation`, and `IsUnder`: marker-first, registry-fallback realm lookup. |
-| [`atomic/internal/wiki/init.go`](../../atomic/internal/wiki/init.go) | `InitRepoScope` and `InitRealmScope` over `initScopePair`, which resolves the steering mode, and `initSteeringPair`, which writes or converts the pair in that mode: called by `wiki init`, by `Scan`'s `scaffold`, and (loader only) by `bucket add`. `ConvertSteeringPair` reshapes the wiki and root pairs for `convergeSteeringMode`; `hasSteeringFiles` and `readSteeringFile` (which also tries the lowercase name) back both. |
+| [`atomic/internal/wiki/init.go`](../../atomic/internal/wiki/init.go) | `InitRealmScope` declares realm scope. `InitRepoScope` prepares the repo wiki steering pair. `ConvertSteeringPair` reshapes existing steering according to the configured mode. |
 | [`atomic/internal/wiki/codeindex.go`](../../atomic/internal/wiki/codeindex.go) | The realm `<code-index>` vocabulary shared with code-intel: `CodeIndexOpen`, `CodeIndexClose`, `CodeIndexStub`, `LegacyCodeIndexStub`, `FindCodeIndexBlock`, and `StripCodeIndex`, which removes the block, the blank line a splice put before it, and either stub. |
 | [`atomic/internal/wiki/refresh.go`](../../atomic/internal/wiki/refresh.go) | `Refresh`, `PointerCard`, the `RefreshRepo`/`RefreshRealm` scopes, `refreshRepoCards` over the exported `RenderRepoCards`, `renderPointerCard`, and the `ProjectRepoCards` hook. |
 | [`atomic/internal/wiki/action.go`](../../atomic/internal/wiki/action.go) | CLI dispatch, `resolveWikiRoot`, the per-verb actions, and `reportProjectionOnlyEntries`. |
@@ -498,7 +463,7 @@ A [`CLAUDE.md`](../../CLAUDE.md) is Atomic's own when its block equals the loade
 | [`docs/spec/signals-wiki-linkify.md`](../spec/signals-wiki-linkify.md) | The linkify contract shared by `signals linkify` and `wiki linkify`. |
 | [`docs/spec/wiki-durable-facts.md`](../spec/wiki-durable-facts.md) | The no-counts ban and where each pipeline enforces it. |
 | [`docs/design/wiki.md`](../design/wiki.md), [`docs/design/wiki-buckets.md`](../design/wiki-buckets.md), [`docs/design/bucket-doc-management.md`](../design/bucket-doc-management.md), [`docs/design/signals-wiki-unification.md`](../design/signals-wiki-unification.md), [`docs/design/wiki-durable-facts.md`](../design/wiki-durable-facts.md) | Rationale and rejected alternatives behind the specs above. The per-topic router walk in [`docs/design/bucket-doc-management.md`](../design/bucket-doc-management.md) is superseded by [`docs/spec/bucket-icm-structure.md`](../spec/bucket-icm-structure.md). |
-| [`docs/reference/realm-wiki.md`](../reference/realm-wiki.md) | User-facing guide: realm mental model, disk layout, choosing members with `[realm] repos`, repo states, membership drift, re-authoring summaries and concerns, the inert leftovers on an upgraded realm, bucket authoring, bucket-name rules. |
+| [`docs/reference/realm-wiki.md`](../reference/realm-wiki.md) | Realm layout, member discovery and drift, legacy migration, and capture bucket usage. |
 | [`docs/reference/atomic-toml.md`](../reference/atomic-toml.md) | `## [realm] repos`: matching rules, nested-root and symlink behavior, and every warning. |
 | [`docs/guides/knowledge-base.md`](../guides/knowledge-base.md) | The realm layout, capture surfaces, and how a session finds material. |
 | [`docs/reference/concepts.md`](../reference/concepts.md) | `## Wikis` section: repo versus realm scope and the realm verbs. |
@@ -511,15 +476,15 @@ A [`CLAUDE.md`](../../CLAUDE.md) is Atomic's own when its block equals the loade
 
 **A clean `atomic wiki stale` says nothing about prose content.** Exit 0 means the member set and statuses match the `<wiki-scan>` block. Existing summaries and concerns require manual updates.
 
-**A destination symlink alone does not establish ownership.** `link` requires the matching receipt and witness to reuse a link; `unlink` refuses replacements. `scan` and realm `init` do not follow an unowned `wiki/` symlink.
+**A destination symlink alone does not establish ownership.** `link` requires the matching receipt and witness to reuse a link; `unlink` refuses replacements. Realm scan and init never treat a symlinked legacy wiki as local navigation.
 
-**Older realms keep inert files.** A realm built by an earlier release may still hold `wiki/.dirty`, `wiki/.buckets/`, `wiki/knowledge/`, `reflects_*` frontmatter, and a `.dirty` line in `wiki/.gitignore`. The realm refresh no longer synthesizes these files.
+**Older realms keep inert files.** Old `wiki/.dirty`, `wiki/.buckets/`, `wiki/knowledge/`, and `reflects_*` data are neither managed nor removed by the realm commands.
 
 **Bucket names must be safe single path segments:** not empty or whitespace, not `-`-prefixed, no `/` or `\`, not `.` or `..`, and not the reserved `wiki`. `validateBucketName` is the register-time backstop for programmatic callers; the CLI scanner rejects dash tokens first.
 
 **Bucket-doc slugs must match `[a-z0-9-]+` and must not name a `skipDirs` folder** (`build`, `dist`, `target`, `tmp`, `vendor`); `validateSlug` fails hard on either, since the tree walk would never index such an item.
 
-**A projected `<wikis>` block only grows.** `ProjectWikis` adds missing authority entries and never removes a line, so `WikiRegistry.Remove` changes `wikis.md` without touching any steering file, and a stale projected entry stays until a user deletes it. Until then `ProjectionConflict` reports it and `scan` warns about it on every run.
+**Projection replaces only this realm's legacy entry.** Apart from that migration, `ProjectWikis` appends missing authority paths. A projection-only entry is reported, not removed or adopted.
 
 **Once `~/.atomic/wikis.md` exists, a hand-added `<wikis>` line is never imported.** `SeedFromProjection` adopts a projected block only while the authority is absent. After that, readers at a conventional root (`RegisteredIndexPaths`, and through it `FindRealm`, `atomic where`, code-intel, and the doctor check) see only the authority, and `claude.Verify` in [`atomic/internal/harness/claude/migration.go`](../../atomic/internal/harness/claude/migration.go) reports the difference as `<CLAUDE.md> <wikis> block diverges from <wikis.md>`. Run `atomic wiki scan` in the realm to register it.
 

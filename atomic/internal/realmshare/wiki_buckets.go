@@ -310,35 +310,20 @@ func AddWikiBucket(realmRoot, name string, prepare func(string) error, legacy fu
 	return loc.saveBinding(l.binding)
 }
 
-func localWikiIndex(realm *os.Root) (string, error) {
-	const index = "wiki/index.md"
-	info, err := lstatBelow(realm, "wiki")
-	if os.IsNotExist(err) || err == nil && !info.IsDir() {
-		return "", nil
+// ReadLocalBucketRegistrations reads unbound registrations without resolving their paths.
+func ReadLocalBucketRegistrations(realm *os.Root) ([]Bucket, error) {
+	info, err := realm.Lstat(wiki.RealmIndexPath("."))
+	if !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
+		return nil, err
 	}
-	if err != nil {
-		return "", err
-	}
-	info, err = lstatBelow(realm, index)
-	if os.IsNotExist(err) || err == nil && !info.Mode().IsRegular() {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if err := checkShareWikiCase(realm, index); err != nil {
-		return "", err
-	}
-	return filepath.Join(realm.Name(), index), nil
-}
-
-func readPrivateWikiBuckets(index string) ([]Bucket, error) {
-	if index == "" {
-		return nil, nil
-	}
-	entries, err := wiki.ReadBucketEntries(index)
+	entries, legacy, err := wiki.ReadRawRealmBucketEntries(realm.Name())
 	if err != nil {
 		return nil, err
+	}
+	if legacy {
+		if err := checkShareWikiCase(realm, "wiki/index.md"); err != nil {
+			return nil, err
+		}
 	}
 	var buckets []Bucket
 	for _, entry := range entries {

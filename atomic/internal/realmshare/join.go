@@ -213,11 +213,7 @@ func Join(ctx context.Context, realmRoot, remote string) (JoinResult, error) {
 			return JoinResult{}, fmt.Errorf("cannot resume join at %q: %w", binding.ClonePath, err)
 		}
 	}
-	index, err := localWikiIndex(realm)
-	if err != nil {
-		return JoinResult{}, err
-	}
-	result.Binding.PrivateBuckets, err = readPrivateWikiBuckets(index)
+	result.Binding.PrivateBuckets, err = ReadLocalBucketRegistrations(realm)
 	if err != nil {
 		return JoinResult{}, err
 	}
@@ -256,6 +252,9 @@ func previewJoinedCheckout(clone, realm *os.Root, state string, binding Binding)
 	binding.RealmID = manifest.ID
 	result := JoinResult{Binding: binding, Mappings: make([]JoinMapping, 0, len(manifest.Mappings))}
 	for _, mapping := range manifest.Mappings {
+		if err := protectNestedRealmIndex(realm, mapping.Destination); err != nil {
+			return JoinResult{}, err
+		}
 		collision, err := joinCollision(realm, mapping.Destination)
 		if err != nil {
 			return JoinResult{}, err

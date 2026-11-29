@@ -143,15 +143,7 @@ func makeRealmLayout(t *testing.T, realmRoot string, members []realmMember) stri
 		t.Fatalf("makeRealmLayout write code.toml: %v", err)
 	}
 
-	// The realm root is derived from this file's path.
-	wikiDir := filepath.Join(realmRoot, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		t.Fatalf("makeRealmLayout mkdir wiki: %v", err)
-	}
-	wikiIndex := filepath.Join(wikiDir, "index.md")
-	if err := os.WriteFile(wikiIndex, []byte("# wiki\n"), 0o644); err != nil {
-		t.Fatalf("makeRealmLayout write wiki/index.md: %v", err)
-	}
+	wikiIndex := filepath.Join(realmRoot, "index.md")
 
 	tmp := t.TempDir()
 	claudeMD := filepath.Join(tmp, "CLAUDE.md")

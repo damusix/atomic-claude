@@ -3,7 +3,7 @@
 
 Use `atomic wiki scan` to map a local realm and `atomic realm status --json` to inspect a realm bound to a shared Git checkout. For the full team workflow, see [Share a realm](/guides/realm-sharing).
 
-A realm groups related repositories and capture folders. Register a bucket for research, notes, tickets, or other material, then follow its indexes to find items. Existing realm wiki pages remain readable; `/refresh-wiki` synthesizes repository wikis only.
+The realm itself is the wiki: its local `index.md` lists member repositories and capture buckets. Follow the bucket indexes to find captured items. `/refresh-wiki` synthesizes repository wikis only.
 
 An independent realm can keep guidance in `AGENTS.md` with a thin local `CLAUDE.md` loader. The [`[steering] claude` setting](/reference/atomic-toml) also supports `agents-md` and `claude-md`. A shared realm keeps root steering and native loaders local. Publish reviewed team guidance in `.agents/realm.md` through `atomic realm share`; see the [sharing guide](/guides/realm-sharing).
 
@@ -13,24 +13,24 @@ Register a folder before Atomic indexes it. Each eligible folder in a bucket get
 
 Registration alone does not publish anything. In a bound realm, new buckets are private by default. Use `atomic realm status` to distinguish usable buckets, received paths, and collisions. Preview a share or link and get approval before applying it. Keep private paths and purposes out of shared files. See the [knowledge base guide](/guides/knowledge-base).
 
-- **`atomic wiki scan [--root=<path>]`** — scaffolds the wiki, scans the root for member repos, classifies each, declares `scope = "realm"` in the root's `.atomic/atomic.toml` (`<state-root>/atomic.toml`; [resolution order](/reference/concepts#state-root-resolution-order)), and registers the wiki globally. A marker file that names another scope or fails to parse is warned about and left unchanged. Deterministic, no model.
-- **`atomic wiki init --scope repo|realm [--root=<path>]`** — writes the fixed-content steering scaffold for the given scope (`AGENTS.md`, shaped by the `[steering] claude` mode: a `CLAUDE.md` loader beside it by default), and declares that root's identity: it writes `scope = "repo"` or `scope = "realm"` into `.atomic/atomic.toml`, the same marker `atomic repo init` writes on the repo side. `atomic where`'s realm axis prefers this marker over the `<wikis>` registry below; `repoctx` prefers the repo marker over git detection. Idempotent; a root whose marker already names a different scope is left untouched and reported as a conflict. At realm scope the only files it writes under `wiki/` are the steering pair (`wiki/AGENTS.md` and its `CLAUDE.md` loader); run `atomic wiki scan` afterwards to complete the scaffold. Scan accepts a `wiki/` that holds only that unedited pair, and refuses any other `wiki/` that has no `index.md`.
-- **`atomic wiki stale [--root=<path>]`** — a read-only membership check. Reports `DRIFT added`, `DRIFT removed`, and `DRIFT status` lines for repos that differ from the last scan. Exits `0` no drift, `1` drift, `2` error. See [Membership drift](#membership-drift).
-- **`atomic wiki linkify --root=<path>`** — renders the path citations in summaries, concerns, and the index into file-relative markdown links. Deterministic, idempotent, no model.
+- **`atomic wiki scan [--root=<path>]`** updates the root `index.md`, discovers and classifies member repositories, rebuilds eligible bucket indexes, declares `scope = "realm"` in `<state-root>/atomic.toml`, and registers the realm index. A marker that names another scope or fails to parse is warned about and left unchanged.
+- **`atomic wiki init --scope repo|realm [--root=<path>]`** declares the scope in `<state-root>/atomic.toml`. Repo scope keeps its `docs/wiki/` steering scaffold. Realm scope only declares the scope. A marker naming another scope is left untouched and reported as a conflict.
+- **`atomic wiki stale [--root=<path>]`** reports membership drift against the local index without writing anything. See [Membership drift](#membership-drift).
+- **`atomic wiki linkify --root=<path>`** renders citations in the root index and existing local legacy summaries or concerns into file-relative Markdown links. It does not rewrite shared legacy pages.
 - **`atomic wiki bucket add|list|doc|skill|index`** registers, lists, scaffolds, and indexes capture buckets. See [Capture buckets](#capture-buckets).
 The CLI handles realm scanning and bucket indexing without a model pass. Use `/refresh-wiki` inside an individual repository to synthesize its repo wiki.
 
 ## Setting one up
 
-From a folder of repositories with no linked `wiki/`, scaffold the realm with a deterministic scan:
+From a folder of repositories, run an explicit scan to build the local index:
 ```
-atomic wiki scan                      # scaffold ./wiki from the current directory
-atomic wiki scan --root ~/work/acme   # scaffold <path>/wiki
+atomic wiki scan                      # update ./index.md in the realm
+atomic wiki scan --root ~/work/acme   # update <path>/index.md
 ```
 
-Use `--root` to name the realm explicitly. Without it, `scan` uses the current directory, or the local realm root when started inside a verified realm link.
+Use `--root` to name the realm explicitly. Without it, the command uses the recognized realm when started inside one, otherwise the current directory.
 
-For an independent wiki, the scan regenerates managed membership and bucket regions and preserves authored summaries, concerns, and prose. For a linked wiki, the scan reports local members without rewriting the shared membership blocks or initializing Git under `wiki/`. It rebuilds eligible bucket indexes from the local bucket view.
+The scan updates generated regions and preserves authored text in the root index. It never creates `wiki/` or initializes Git. In a bound realm, it indexes usable private and verified linked buckets without rewriting the legacy shared wiki index.
 
 ### Choosing which repos are members
 
@@ -46,21 +46,20 @@ The scan and `atomic wiki stale` then walk only those paths. Entries accept glob
 
 ## Existing wiki pages
 
-An independent `wiki/` has its own Git repository. `atomic wiki scan` initializes it and maintains its managed membership and bucket regions while preserving authored prose. Existing summaries and concerns remain readable but are not refreshed by `/refresh-wiki`.
+If an older realm has `wiki/`, keep or archive it as you would any other content folder. The first explicit `atomic wiki scan` carries forward local bucket registrations without moving authored pages or changing their Git history.
 
 Sharing snapshots selected wiki files without `.git`; Atomic retains the original wiki and its history in local recovery storage. A linked `wiki/` belongs to the managed realm checkout. Edit linked files and run `atomic realm sync` to exchange changes.
 
-`atomic wiki scan` classifies member repositories and records them in the `<wiki-scan>` block. Run `atomic wiki stale` explicitly to compare that membership against the realm.
 
 
 ## The registry
 
-Each wiki registers its `index.md` path in the authoritative registry at `~/.atomic/wikis.md`. That file is the source of truth; the harness global steering file carries a derived `<wikis>` projection of it:
+Atomic registers the realm's root `index.md` in `~/.atomic/wikis.md`. That file is the source of truth; harness global steering carries a derived `<wikis>` projection:
 
 ```
 <wikis>
-- /Users/you/work/acme/wiki/index.md
-- /Users/you/oss/wiki/index.md
+- /Users/you/work/acme/index.md
+- /Users/you/oss/index.md
 </wikis>
 ```
 
@@ -77,9 +76,7 @@ DRIFT removed old-worker
 DRIFT status legacy-cron pending→indexed
 ```
 
-Paths are relative to the realm root. When [`[realm] repos`](/reference/atomic-toml#realm-repos) is set to a non-empty list, the walk covers only those paths, and a recorded repo outside them prints as `DRIFT removed <path>`, the same as a deleted one. It exits `0` when the recorded members match the disk, `1` when it prints a `DRIFT` line, and `2` on a hard error such as a missing `wiki/index.md`. It reads no frontmatter, hashes no files, and runs no git.
-
-A scan records fresh membership for an independent wiki. For a linked wiki, the comparison uses the published `<wiki-scan>` block, which a local scan does not replace.
+Paths are relative to the realm root. A repo excluded by `[realm] repos` reports `DRIFT removed <path>`. If no root scan exists, stale prints `DRIFT no realm index baseline`. Exit `0` means membership matches, `1` means drift or a missing baseline, and `2` means an error. The command never creates an index or starts a refresh.
 
 ## Realm sharing CLI
 
@@ -101,9 +98,9 @@ The managed checkout, normally `~/.atomic/realms/<name>/`, contains the portable
 Without approval flags, `share` and `link` prompt for confirmation in a terminal. Path arguments preselect paths; omit them to use the checklist. For scripts, preview explicit paths with `--dry-run` and supply `--remote` for the first share. The preview changes neither local paths nor remote content and prints one `Review digest: sha256:<hex>` line.
 
 ```bash
-atomic realm link --dry-run wiki/ sops/
+atomic realm link --dry-run research/ sops/
 # Review the plan, then set digest to the exact sha256:<hex> shown.
-atomic realm link --yes --review "$digest" wiki/ sops/
+atomic realm link --yes --review "$digest" research/ sops/
 ```
 
 Pass `--yes --review <digest>` with the same explicit paths and the exact token. For the first share, repeat the remote and any branch override. `--review` requires `--yes`; neither flag can accompany `--dry-run`. The digest binds the operation, realm, destination, selection, and reviewed effects. It includes the snapshot bytes and Git base for `share`, or the definition, selected behavior content, and collision or restoration evidence for `link`. Atomic revalidates the plan under a lock. If the plan changed, preview it again before approval.
@@ -144,7 +141,7 @@ Existing summaries and concerns are user-maintained. Atomic does not refresh rea
 
 ## Upgrading an existing realm
 
-A realm wiki created by an older atomic release may still hold `wiki/.dirty`, `wiki/.buckets/`, `wiki/knowledge/`, `reflects_*` frontmatter keys, and a `.dirty` line in `wiki/.gitignore`. Nothing reads them any more. Delete them by hand if you want them gone; leaving them changes nothing.
+Older files under `wiki/` stay where they are. The first explicit scan carries forward eligible local bucket registrations and replaces the old registry path with the root `index.md`. A linked `wiki/` is not a source for local migration.
 
 The next `atomic wiki scan` adds an `index.md` to every non-skipped folder of each registered bucket. Older buckets also list differently: a `<slug>.md` beside a `<slug>/` folder now lists as two entries, and an old `<slug>/CLAUDE.md` stub lists as an unindexed doc.
 
@@ -162,8 +159,8 @@ atomic wiki bucket list            # research<TAB>/Users/you/work/acme/research
 
 | Realm | Registration | What `bucket list` shows |
 |-------|--------------|--------------------------|
-| Unbound | A `<bucket>` entry in the `<wiki-buckets>` block in `wiki/index.md` and a `## Capture surfaces` bullet in the local steering file. | Registered buckets from the wiki. |
-| Bound | A private entry in `<state-root>/realm-share.toml`. Neither shared wiki registries nor shared instructions change. | Usable private buckets and verified linked shared buckets, with paths in the local realm. Received but unlinked buckets are omitted. |
+| Unbound | A `<bucket>` entry in the root `index.md` and a `## Capture surfaces` bullet in local steering. | Buckets registered in the root index. |
+| Bound | A private entry in `<state-root>/realm-share.toml`. Neither shared files nor team instructions change. | Usable private buckets and verified linked shared buckets, with paths in the local realm. Received but unlinked buckets are omitted. |
 
 `bucket list` exits `0` and prints one `<name>\t<path>` line per visible bucket. Use `atomic realm status` to find received paths that still need review. `bucket add` rejects duplicate names; in a bound realm it also rejects names declared by the shared realm or paths overlapping its mappings.
 
@@ -175,7 +172,7 @@ In an unbound realm, Atomic writes the `## Capture surfaces` bullet, with its `<
 
 Fill in the purpose and conventions in the bucket's root `index.md`. For a bound private bucket, any additional hint belongs in existing local private notes, not in the shared wiki or team instructions. To promote the bucket, review `atomic realm share <bucket>/` and approve publication of the folder and its relative registration together. On another machine, `sync` receives it, and a separate reviewed `link` makes it visible to bucket commands. A private collision keeps the local directory and registration.
 
-**Bucket names.** Use a single directory name such as `research`, `team-notes`, or `ops_logs`. Empty names, `.` and `..`, names starting with `-`, path separators, and the reserved name `wiki` are refused.
+**Bucket names.** Use a single directory name such as `research`, `team-notes`, or `ops_logs`. Empty names, `.` and `..`, names starting with `-`, path separators, and case variants of the reserved names `wiki` and `index.md` are refused.
 
 **Help.** `-h`, `-help`, and `--help` work on every bucket sub-verb (`add`, `list`, `doc`, `skill`, `index`). Each prints usage and exits 0 without creating or modifying anything.
 
@@ -221,20 +218,18 @@ atomic wiki bucket index [research]          # rebuild every folder's listing (s
 
 `atomic wiki bucket skill <bucket>` writes `<realm-root>/.claude/skills/<bucket>-management/SKILL.md`, pre-filled with the bucket's purpose, frontmatter contract, and a `## Stages` placeholder. This is a local scaffold for Claude Code sessions started at the realm root. It does not share or publish the skill. An existing file is left unchanged.
 
-`atomic wiki bucket index [<bucket>]` rebuilds `<bucket-docs>` for that bucket, or for the visible registrations if no name is given. It prints one `<name>: N indexed, M unindexed` line per bucket. An unpaired `<bucket-docs>` tag is reported and left alone. For an unbound realm, the command also rebuilds `<wiki-bucket-list>` in `wiki/index.md`. In a bound realm it does not use the local bucket view to rewrite the wiki's list.
+`atomic wiki bucket index [<bucket>]` rebuilds `<bucket-docs>` for that bucket, or all usable buckets when no name is given. It prints one `<name>: N indexed, M unindexed` line per bucket. An unpaired `<bucket-docs>` tag is reported and left alone. The command also refreshes the local realm's `<wiki-bucket-list>`.
 
 
 ## Relationship to the repo scope
 
-The two scopes are the same Karpathy-inspired pattern at two scales, which is why they share a command, an inferrer, and a page shape. A [repo wiki](/reference/repo-wiki) compiles one repository's filesystem into a markdown model Claude reads every session. A realm wiki compiles a folder of them into a knowledge base one level up: pointing at the members that already have their own, summarizing the ones that do not, writing up what they share, and indexing the capture folders you register.
-
-Neither replaces the other, and the realm never copies what a member already documents — it links and cites. That is also why an open-source dependency is summarized rather than promoted: the realm can describe a repo it must not write into.
+A [repo wiki](/reference/repo-wiki) describes one repository under its `docs/wiki/`. The realm's root `index.md` links to member repos and capture buckets rather than copying what a member already documents. Realm indexing does not write into member repositories or synthesize realm prose.
 
 
 ## Federated code intelligence
 
 A wiki realm can also carry a federated symbol graph. Running `atomic code index` at the realm root indexes each non-excluded member repo into a per-repo SQLite db under `<realm>/.atomic/<key>.db` — nothing is written into any member. Members whose status is `pending` or whose path is under `trash/` are seeded with `exclude = true` and skipped. Query verbs (`search`, `callers`, `callees`, `impact`, `explore`) then fan out across indexed members and group results under `[<key>]` headers. Use `--only`/`--exclude` to filter to specific members.
 
-This is a complement to the wiki layer, not a replacement: the wiki provides prose summaries and cross-cutting concerns; the code-intel layer provides a queryable symbol graph. Both live at the realm root; neither touches member repos.
+The realm index lists members and buckets; the code index provides a queryable symbol graph. Neither writes into member repos.
 
 See [Code intelligence](/reference/code-intel#wiki-realm-federation) for the full contract: position-sensing, storage layout, fan-out output format, filtering, session-awareness block, and federation boundaries.

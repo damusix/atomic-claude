@@ -4,7 +4,7 @@
 ## Goal
 
 
-Zero-dependency bucket tooling for capture folders at the realm root: `atomic wiki bucket add | list` register and enumerate buckets; `/refresh-wiki` offers bucket creation once per realm; the `atomic-wiki` skill routes capture intent to `bucket add`. A bucket's per-folder doc index (`docs/spec/bucket-doc-management.md`) is the only output the wiki derives from it.
+Register and index capture folders at the realm root through `atomic wiki bucket`. The `atomic-wiki` skill routes capture intent to `bucket add`. Derived output consists of the local bucket listing and per-folder indexes, not synthesized pages.
 
 Design: `docs/design/wiki-buckets.md`.
 
@@ -12,11 +12,10 @@ Design: `docs/design/wiki-buckets.md`.
 ## Non-goals
 
 
-- Wiki/scan refuse guard — ships separately.
 - Per-bucket slash commands (`/wiki-from-research` etc.).
 - Hardcoded bucket names or per-name behavior. `research`, `notes`, and `tickets` are prompt examples only.
 - Any relationship to `atomic followups` — buckets are arbitrary user folders with no shared tooling or taxonomy.
-- Versioning capture content — buckets are working material; only the wiki repo is versioned.
+- Choosing how users version capture content.
 - Any model pass over bucket content, and any fingerprint, manifest, or freshness state for a bucket.
 
 
@@ -25,17 +24,17 @@ Design: `docs/design/wiki-buckets.md`.
 
 | Concept | Definition |
 |---------|-----------|
-| Bucket | User-named folder at the **realm root** (sibling of `wiki/`). Registered and indexed. Never nested inside `wiki/`. |
-| Registry | Machine: managed `<wiki-buckets>` block in `wiki/index.md` (code-owned, spliced like `<wiki-scan>`). Narrative: `## Capture surfaces` section in the realm steering file Claude loads (the realm's shared `AGENTS.md`, a legacy `CLAUDE.md` that does not import it, or the sole `CLAUDE.md` of a `claude-md` realm), written on first `bucket add`. |
+| Bucket | User-named capture folder at the realm root. |
+| Registry | `<wiki-buckets>` in the root `index.md` when unbound; local binding registrations and verified linked buckets when bound. The local root index lists usable buckets in either case. |
 | Bucket index | `<bucket>/index.md` — purpose line + `## Conventions` block, plus the code-generated `<bucket-docs>` listing. The only place a bucket's meaning exists. |
 
 
 ## Business rules
 
 
-- Bucket names are user-defined. The only reserved name is `wiki`.
-- The bucket-creation offer fires once per realm: `/refresh-wiki` on a realm with no `<wiki-buckets>` block prompts with `research`/`notes`/`tickets` as examples; a decline is recorded in the block so the offer never re-nags. `atomic wiki bucket add` works any time after.
-- Code writes structure (folder, index stub, registry entry, `## Capture surfaces` bullet); the model writes meaning (purpose line, conventions).
+- Bucket names are user-defined. `wiki` and `index.md` are reserved, regardless of case.
+- Register buckets explicitly. Repo `/refresh-wiki` does not manage realm buckets.
+- Code writes folder structure and listings; the user supplies purpose and conventions.
 
 
 ## Success criteria
@@ -43,23 +42,22 @@ Design: `docs/design/wiki-buckets.md`.
 
 ### `atomic wiki bucket add`
 
-- [ ] `atomic wiki bucket add <name>` registers a new bucket: creates `<realm-root>/<name>/` and its `index.md` (stub with purpose line + `## Conventions` placeholder, left untouched when one exists), and adds a `<bucket name="<name>" path="<abs-path>"/>` entry to the `<wiki-buckets>` block in `wiki/index.md` (spliced idempotently, like `<wiki-scan>`). It creates nothing under `wiki/` besides that entry. It then rebuilds the bucket's indexes, so every folder the walk reaches holds an `index.md` (`docs/spec/bucket-icm-structure.md` criterion 9).
+- [ ] `bucket add` prepares `<realm>/<name>/`, creates a bucket index stub if needed, registers the bucket, and rebuilds its folder indexes. It creates no `wiki/`.
 - [ ] `bucket add` writes the `## Capture surfaces` section to the realm steering file Claude loads, chosen in this order: the realm `AGENTS.md` or `CLAUDE.md` (or `claude.md`) that already holds the section, `AGENTS.md` first; else `<realm>/AGENTS.md` when Claude loads it, meaning no `CLAUDE.md`/`claude.md` beside it or one that imports `@AGENTS.md` (`bundlespec.SteeringSource.LoaderWithoutImport`, the rule doctor uses); else the existing `CLAUDE.md` that does not import it. It never edits prose outside the section and never adds an import. When the section stays in `AGENTS.md` beside a `CLAUDE.md` that does not import it, `bucket add` prints one stderr warning naming that `CLAUDE.md` and the `@AGENTS.md` line it needs.
 - [ ] The section lists each bucket's `index.md` path with a `<!-- describe what this bucket is for -->` purpose placeholder. A missing target file is created containing only the section; an existing one gains the section at EOF with all content outside it preserved byte-for-byte. Subsequent adds append a bucket bullet to the section rather than overwriting it.
 - [ ] When the section goes to `AGENTS.md` and neither `<realm>/CLAUDE.md` nor `<realm>/claude.md` exists, `bucket add` writes the thin loader that imports `AGENTS.md` (`bundlespec.ScopeSteering`), so Claude loads the section. An existing loader of either name is left byte-identical.
-- [ ] If the `<wiki-buckets>` block carries a `declined="true"` attribute (the user previously declined the creation offer), `bucket add` removes the attribute as part of registering the new bucket. The offer does not re-fire after this.
-- [ ] Refuses with exit 1 and a message if `<name>` fails validation (`docs/spec/wiki-bucket-arg-hardening.md`), equals `wiki` (reserved), or is already registered in the `<wiki-buckets>` block.
+- [ ] A new local registration clears the old `declined` attribute if present; no command issues a repeat offer.
+- [ ] Refuses with exit 1 and a message if `<name>` fails validation (`docs/spec/wiki-bucket-arg-hardening.md`), is reserved (`wiki` or `index.md`, regardless of case), or is already registered.
 
 ### `atomic wiki bucket list`
 
-- [ ] `atomic wiki bucket list [--root=<path>]` prints one `<name>\t<abs-path>` line per registered bucket, read from the `<wiki-buckets>` block.
+- [ ] `atomic wiki bucket list [--root=<path>]` prints one `<name>\t<abs-path>` line per usable registration from the local registry or the local binding and verified links.
 - [ ] Exits 0 even when no buckets are registered (prints nothing).
 
-### `/refresh-wiki` bucket integration
+### Realm index
 
-- [ ] On a realm with no `<wiki-buckets>` block, `/refresh-wiki` prompts once (axiom 4 plain-text offer) with `research`/`notes`/`tickets` as examples. User may name buckets to create; a blank/skip input records a `declined="true"` attribute on the `<wiki-buckets>` block. Offer never re-fires when the block already exists (whether populated or declined).
-- [ ] After creating buckets from the offer, `/refresh-wiki` instructs the model to fill in the narrative the code stubs cannot write: ask the user (or infer from their offer answers) what each bucket is for, then replace the purpose placeholders in the `## Capture surfaces` section of whichever realm steering file holds it (`AGENTS.md` or `CLAUDE.md`) and write the bucket's `index.md` purpose line + `## Conventions` block to match. A bucket left with its placeholder is reported in the disposition output as `PLACEHOLDER (unfilled)` so it isn't silently forgotten.
-- [ ] `/refresh-wiki` runs no inference pass over bucket content.
+- [ ] Explicit scan and bucket indexing refresh the local `<wiki-bucket-list>`. A named bucket index rebuilds only that bucket's tree.
+- [ ] On the first explicit scan, eligible unbound legacy registrations are copied to the root. A bound realm takes private and shared registrations from its binding and verified links instead.
 
 ### Checklist + gates
 
@@ -79,17 +77,15 @@ The `atomic-wiki` skill (`skills/atomic-wiki/SKILL.md`) is the conversational ro
 
 **Bucket creation contract:** when capture intent is detected and the cwd is under a registered realm, the skill routes to `atomic wiki bucket add <name> --root <realm>` — never a bare `mkdir`. After the binary creates the structure, the skill drives the meaning-fill: asks what the bucket is for, replaces the `<!-- describe what this bucket is for -->` placeholder in the `## Capture surfaces` section of whichever realm steering file holds it (`AGENTS.md` or `CLAUDE.md`), and writes the bucket `index.md` purpose line + `## Conventions`. Code writes structure; model writes meaning.
 
-**Karpathy-wiki setup:** `atomic wiki scan --root` scaffolds, user names buckets (examples: `research`, `notes`, `tickets`), `atomic wiki bucket add` registers each, then `/refresh-wiki` writes the repo summaries and concerns.
+**Setup:** `atomic wiki scan --root <realm>` writes the local index. Add capture folders by name when needed.
 
-**Query/staleness:** "what does my wiki know" → read `wiki/index.md`, `repos/`, `concerns/`, and each registered bucket's `index.md`; "is it stale" → `atomic wiki stale --root`, which reports membership drift only (exit 0 none / exit 1 `DRIFT` lines / exit 2 error).
-
-**Relationship to /refresh-wiki:** this skill is the conversational entry point; `/refresh-wiki` writes the repo summaries and concerns. The skill is not invoked by other commands; it complements but does not call `/refresh-wiki`.
+**Query and staleness:** Start with the root `index.md` and follow its bucket links. `atomic wiki stale --root <realm>` checks membership only and never scaffolds or scans.
 
 
 ## Approach
 
 
-Go verbs under `atomic wiki bucket`, with the registry spliced into `wiki/index.md` following the `<wiki-scan>` block pattern in `atomic/internal/wiki/wiki.go`, and bucket semantics kept user-side in each bucket's `index.md`.
+Reuse the realm root index and binding; keep capture semantics in each bucket's own `index.md`.
 
 
 ## Checkpoints
@@ -97,17 +93,16 @@ Go verbs under `atomic wiki bucket`, with the registry spliced into `wiki/index.
 
 | # | Checkpoint | Files/areas | Verifies |
 |---|------------|-------------|----------|
-| 2 | **`atomic wiki bucket` CLI verbs**: `add`, `list` dispatch; `<wiki-buckets>` block splice in `wiki/index.md` (idempotent, spliced like `<wiki-scan>`); `## Capture surfaces` write to the loaded realm steering file on first `add`; `cliusage.go` entries | `atomic/internal/wiki/bucket*.go`, `atomic/internal/wiki/action.go`, `atomic/internal/cliusage/cliusage.go` + tests | `go test ./...`: idempotent block splice, section written once, `list` prints `name<TAB>path`, `<name>=wiki` refused, double-register refused; `atomic validate artifacts` passes |
-| 6 | **`/refresh-wiki` bucket offer**: one-time creation offer with decline recording in `<wiki-buckets>`; placeholder fill; `PLACEHOLDER (unfilled)` disposition | `context/commands/refresh-wiki.md` | body names the offer flow (declined attr), placeholder fill, and disposition output |
+| 2 | Local and bound registration and indexing | `atomic/internal/wiki`, `atomic/internal/realmshare` | Targeted checks verify root registration, duplicate refusal, and usable linked bucket listings. |
 | 7 | **Contracts + discovery + docs**: `/atomic-help` rows for `atomic wiki bucket add/list`; `README.md`, `docs/reference/commands.md`, `docs/reference/realm-wiki.md` | `context/commands/atomic-help.md`, `README.md`, `docs/reference/*.md` | help-coverage no `MISSING:`; `npm run docs:build` clean |
 
 
 ## Deterministic CLI contract
 
 
-**`<wiki-buckets>` block.** Literal `<wiki-buckets>`/`</wiki-buckets>` boundaries in `wiki/index.md`. One `<bucket name="<name>" path="<abs-path>"/>` per registered bucket. Optional `declined="true"` attribute on the open tag (no children) when the user declined the creation offer. Spliced idempotently (content outside the block untouched), following the `<wiki-scan>` block pattern in `atomic/internal/wiki/wiki.go`. The block is the authority for "is this bucket registered".
+**`<wiki-buckets>` block.** Stores the unbound realm's `<bucket name="…" path="…"/>` entries in the root `index.md`. Keep text outside the region unchanged.
 
-**`## Capture surfaces` in the loaded realm steering file.** Written once on first `bucket add` into the file the target-selection criterion above picks: the file already holding the section, else the legacy `CLAUDE.md` that does not import `AGENTS.md`, else `AGENTS.md`. The file is created when it does not exist and the section appended when it does (content outside the section preserved byte-for-byte). When the section goes to `AGENTS.md`, a realm without `CLAUDE.md` gains the thin loader importing it; an existing `CLAUDE.md` is untouched. Each bucket bullet carries a `<!-- describe what this bucket is for -->` purpose placeholder; code writes the structure, the `/refresh-wiki` offer flow drives the model to replace placeholders with real purpose descriptions (and matching bucket `index.md` conventions). Subsequent adds append a bullet for the new bucket path. The section is never removed by code. The harness's upward steering walk makes it visible to member-repo sessions.
+**`## Capture surfaces`.** Unbound `bucket add` adds a path and purpose placeholder to local realm guidance. Bound private buckets stay in the binding and do not rewrite team guidance.
 
 
 ## Risks
@@ -115,12 +110,21 @@ Go verbs under `atomic wiki bucket`, with the registry spliced into `wiki/index.
 
 | Risk | Likelihood | Mitigation |
 |------|-----------|------------|
-| `<wiki-buckets>` block clobbered by `atomic claude update` | low | Block is outside `<atomic>` in `wiki/index.md` (not in `CLAUDE.md`), so `atomic claude update`'s block-replace logic does not touch it |
+| Local bucket registrations or paths are shared by mistake | med | The root index is local-only; portable definitions are scoped to selected shared mappings. |
 | Realm steering write crosses git boundary | low | Walk stops at the realm root by design; the write targets the realm-root `AGENTS.md` or `CLAUDE.md`, not any member-repo file |
-| `declined` attribute prevents legitimate future use | low | `atomic wiki bucket add` still works after decline — it adds the bucket and removes the `declined` attribute |
 
 
 ## Change log
+
+
+### 2026-11-29 — Register buckets at the realm root
+
+
+**What changed:** Unbound registrations live at the root. Bound listings use the local binding and verified links. Bucket creation is explicit.
+
+**Why:** The realm is its own wiki.
+
+**Superseded:** The nested wiki registry and realm refresh offer.
 
 
 ### 2026-06-12 — Correction: bucket dispatch guard scoped to bucket intent

@@ -35,8 +35,7 @@ func NewWikiRegistry(home string) *WikiRegistry {
 // Path returns the authority file path.
 func (r *WikiRegistry) Path() string { return r.path }
 
-// Load returns the registered index paths. A missing file is an empty registry,
-// never an error; the entries are normalized absolute paths.
+// Load returns the registry entries as written. A missing file is empty.
 func (r *WikiRegistry) Load() ([]string, error) {
 	return ReadWikiIndexPaths(r.path)
 }
@@ -140,23 +139,63 @@ func (r *WikiRegistry) Remove(indexPath string) (bool, error) {
 	return true, nil
 }
 
-// ProjectWikis adds the authority paths claudeMDPath's <wikis> block lacks; a
-// user's line in the block is a conflict to report, never data to drop.
-func ProjectWikis(claudeMDPath string, paths []string) error {
-	existing, err := os.ReadFile(claudeMDPath)
+func updateWikisFile(path string, paths []string, header, indexPath string) error {
+	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("wiki registry: read %s: %w", claudeMDPath, err)
+		return fmt.Errorf("wiki registry: read %s: %w", path, err)
 	}
 	var content string
-	if os.IsNotExist(err) || len(existing) == 0 {
-		content = buildWikisBlock(paths)
+	if len(existing) == 0 {
+		content = header + buildWikisBlock(paths)
 	} else {
-		content = addToWikisBlock(string(existing), paths)
-		if content == string(existing) {
+		original := string(existing)
+		content = addToWikisBlock(migrateWikisEntry(original, indexPath), paths)
+		if content == original {
 			return nil
 		}
 	}
-	return writeFileAtomic(claudeMDPath, []byte(content))
+	return writeFileAtomic(path, []byte(content))
+}
+
+func migrateWikisEntry(content, indexPath string) string {
+	start, _, body := findBareLineBlock(content, wikisMarkerOpen, wikisMarkerClose)
+	legacy := legacyRealmIndexPath(filepath.Dir(indexPath))
+	hasLegacy, hasCanonical := false, false
+	for line := range strings.SplitAfterSeq(body, "\n") {
+		_, path := wikisEntryPaths(line)
+		hasLegacy = hasLegacy || path == legacy
+		hasCanonical = hasCanonical || path == indexPath
+	}
+	if !hasLegacy {
+		return content
+	}
+	if isMarkedRealmRoot(filepath.Dir(legacy)) {
+		return content
+	}
+
+	bodyStart := start + strings.IndexByte(content[start:], '\n') + 1
+	var updated strings.Builder
+	updated.Grow(len(content))
+	updated.WriteString(content[:bodyStart])
+	for line := range strings.SplitAfterSeq(body, "\n") {
+		raw, path := wikisEntryPaths(line)
+		if path != legacy {
+			updated.WriteString(line)
+		} else if !hasCanonical {
+			updated.WriteString(strings.Replace(line, raw, indexPath, 1))
+			hasCanonical = true
+		}
+	}
+	updated.WriteString(content[bodyStart+len(body):])
+	return updated.String()
+}
+
+func wikisEntryPaths(line string) (raw, normalized string) {
+	if entry, ok := strings.CutPrefix(strings.TrimSpace(line), "- "); ok {
+		raw = strings.TrimSpace(entry)
+		normalized, _ = entryPath(raw)
+	}
+	return raw, normalized
 }
 
 // addToWikisBlock inserts the paths the block lacks before </wikis>, so a realm
@@ -258,7 +297,7 @@ func ProjectionConflict(claudeMDPath string) (bool, error) {
 	}
 	projected := normalizedSet(entries)
 	for _, p := range paths {
-		if !projected[p] {
+		if n, ok := entryPath(p); ok && !projected[n] {
 			return true, nil
 		}
 	}
@@ -309,20 +348,33 @@ func setWikisBlock(content string, paths []string) string {
 	return content[:blockStart] + buildWikisBlock(paths) + content[blockEnd:]
 }
 
-// RegisterAndProject records indexPath in ~/.atomic/wikis.md, seeded once from
-// ~/.claude/CLAUDE.md, then projects the registry into every steering file.
+// RegisterAndProject records a realm's canonical index, migrating the matching
+// legacy entry in the authority and each steering file.
 func RegisterAndProject(home, indexPath string, steering []string) error {
+	indexPath, err := normalizePath(indexPath)
+	if err != nil {
+		return fmt.Errorf("register wiki: normalize path: %w", err)
+	}
 	registry := NewWikiRegistry(home)
 	if err := registry.SeedFromProjection(filepath.Join(home, ".claude", "CLAUDE.md")); err != nil {
 		return fmt.Errorf("register wiki: %w", err)
 	}
-	paths, _, err := registry.Add(indexPath)
+	if err := updateWikisFile(registry.Path(), []string{indexPath}, wikisFileHeader, indexPath); err != nil {
+		return fmt.Errorf("register wiki: %w", err)
+	}
+	paths, err := registry.Load()
 	if err != nil {
 		return fmt.Errorf("register wiki: %w", err)
 	}
+	absolute := paths[:0]
+	for _, path := range paths {
+		if normalized, ok := entryPath(path); ok {
+			absolute = append(absolute, normalized)
+		}
+	}
 	var errs []error
 	for _, path := range steering {
-		errs = append(errs, ProjectWikis(path, paths))
+		errs = append(errs, updateWikisFile(path, absolute, "", indexPath))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("project <wikis>: %w", err)
@@ -345,7 +397,7 @@ func normalizePath(p string) (string, error) {
 func findBareLineBlock(content, openTag, closeTag string) (blockStart, blockEnd int, body string) {
 	lines := strings.Split(content, "\n")
 	openLine := -1
-	pos := 0
+	pos, bodyStart := 0, 0
 	for i, line := range lines {
 		lineLen := len(line)
 		if i < len(lines)-1 {
@@ -355,18 +407,12 @@ func findBareLineBlock(content, openTag, closeTag string) (blockStart, blockEnd 
 			if strings.TrimSpace(line) == openTag {
 				openLine = i
 				blockStart = pos
+				bodyStart = pos + lineLen
 			}
 		} else {
 			if strings.TrimSpace(line) == closeTag {
 				blockEnd = pos + lineLen
-				// Rebuilt from the line slice rather than sliced by offset, to
-				// keep the index arithmetic out of the body entirely.
-				bodyLines := lines[openLine+1 : i]
-				body = strings.Join(bodyLines, "\n")
-				if len(bodyLines) > 0 {
-					body += "\n"
-				}
-				return blockStart, blockEnd, body
+				return blockStart, blockEnd, content[bodyStart:pos]
 			}
 		}
 		pos += lineLen

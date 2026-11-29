@@ -105,7 +105,7 @@ Use `/refresh-wiki` to generate a repository's pages from its source. Use captur
 | Scope | Root | Maps | Steered by |
 |-------|------|------|------------|
 | **repo** | `docs/wiki/` inside the repository | one project: framework, commands, domain map | `docs/wiki/AGENTS.md` (+ `CLAUDE.md` loader) |
-| **realm** | `<root>/wiki/`, an independent Git repository or a link into the managed shared checkout | a folder of repositories: what each is, what cuts across them | `<root>/AGENTS.md` (+ `CLAUDE.md` loader), or separate team and local steering in a shared realm |
+| **realm** | the realm itself; entry point `<root>/index.md` | member repo links, capture buckets, and authored material | realm-root guidance, with team and private guidance separate in a shared realm |
 
 The realm index links to member repos and the wiki pages that already exist.
 
@@ -126,9 +126,9 @@ On a monorepo or unconventional layout inference guesses wrong. `docs/wiki/AGENT
 ### Realm scope
 
 
-A realm wiki maps how a folder of repos relate: shared libraries, contracts one repo owns and another consumes, patterns duplicated across services. The realm is registered in `~/.atomic/wikis.md`, which supplies the `<wikis>` block in the harness's global instructions.
+The realm itself is the wiki. Its local `index.md` links to repositories and capture buckets. The path is registered in `~/.atomic/wikis.md`, which supplies the `<wikis>` block in the harness's global instructions.
 
-An independent wiki commits to its own Git repository. A linked wiki lives in the managed shared checkout; editing it does not exchange changes with teammates. Run `atomic realm sync` to exchange changes. See the [realm-sharing guide](/guides/realm-sharing) for setup and local steering.
+The root index stays local. `atomic realm share` lets you select individual paths for teammates; `atomic realm sync` exchanges edits to those paths. See the [realm-sharing guide](/guides/realm-sharing).
 
 | Verb | Does |
 |------|------|
@@ -160,7 +160,7 @@ flowchart TD
     FallRealm --> Realm
 ```
 
-The registry keeps one job a marker does not touch: locating a realm's `wiki/index.md` for member data. `atomic where` reports which mechanism answered each axis.
+Without a scope marker, the registry locates the realm. The root `index.md` locates member data for both registered and marked realms. `atomic where` reports which mechanism answered each axis.
 
 See the [knowledge base guide](/guides/knowledge-base) and [realm wiki](/reference/realm-wiki).
 

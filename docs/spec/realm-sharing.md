@@ -33,7 +33,7 @@ This document proposes public surfaces for user approval. Implementation starts 
 | S11 | Conflicts preserve normal Git merge state and report clone-relative and realm-local paths plus explicit `git -C <clone>` recovery instructions. After manual resolution, staging, and merge completion, another `sync` publishes the result. No command force-pushes, resets edits, or reports success while unpublished work remains. |
 | S12 | Read-only `status` and `status --json` expose the same binding, identity, symlink ownership/drift, local changes, cached ahead/behind knowledge, conflicts, and last successful synchronization. Shared paths are distinguished as linked, available but unlinked, conflicting, or pending completion; behavior artifacts additionally report active or unsupported native delivery and their supported launch scope. Neither form fetches nor modifies files. Remote knowledge is labeled cached. Mutation failures, trust stops, and conflicts return nonzero with preserved-work diagnostics and a next safe action. |
 | S13 | Scope detection, `where`, wiki registrations, links, and agent workspace orientation retain the local realm identity, including commands started in symlinked descendants. Those commands reuse the local realm's binding, state root, and project-state identity and never create state inside symlinked shared content. Local link orientation names explicit discovery roots; backing paths appear only in storage diagnostics and Git recovery guidance. Explicit clone-scoped recovery does not change the active workspace. |
-| S14 | Wiki and bucket operations resolve shared relative locations from each consuming local realm, preserve existing local absolute registrations as local data, index and fingerprint declared symlinked roots, and do not traverse arbitrary nested links. Private bucket registrations and hints stay local even when the wiki and team instruction source are shared symlinks; shared generated registries contain selected entries only with realm-relative paths. Wiki initialization never creates a nested Git repository in symlinked content. Atomic-owned writers preserve validated shared instruction-source symlinks and distinguish them from local loaders and private instructions; status detects external replacement. |
+| S14 | The root `index.md` is local-only and rejected in selections and incoming definitions. Shared bucket registrations use portable relative paths and resolve in each consuming realm. Private registrations stay local. Existing explicitly shared legacy wiki content stays linkable but supplies no realm membership or root index. Verified symlinks retain ownership checks; arbitrary nested links are not traversed. |
 | S15 | Serve navigation, markdown search, and content access include declared symlinks under realm-local URLs with existing authorization checks. Traversal cannot reveal undeclared clone content, private state, or unrelated home-directory files. |
 | S16 | An end-to-end test uses a real temporary Git remote and two independent developer realms to publish, join, trust, link, edit, create, exchange clean changes, recover conflicts, detect drift, unlink, and relink. It exercises the publisher's `share -> unlink -> link` sequence with restored originals, verifies relink against receipt identity after shared content advances, and confirms that editing a restored original prevents relink without losing either local or shared content. It also exercises the joiner's initially empty realm and verifies local-only files and member repositories remain untouched and both developers retain distinct local identities. |
 | S17 | Documentation, CLI help, and the bucket skill teach the end-result realm layout, shared versus personal instructions, artifact opt-in and native activation, initial remote selection, repeatable sharing, terminal and noninteractive approval, bucket opt-in, received-path review, retained wiki history, trust, optional hooks, cached status, recovery, and discovery limits. Recorded OMP/macOS evidence establishes only the original fixture's read/edit/create and local follow-on behavior; composed loaders and realm-artifact activation require separate proof. Claude and Windows support claims remain evidence-bound. |
@@ -445,6 +445,16 @@ Built across 39 iterations of `/subagent-implementation`. Commits, in order:
 
 
 ## Change log
+
+### 2026-11-29 — Keep the realm root index local
+
+
+**What changed:** Sharing rejects the root `index.md`; it continues to support explicitly selected content and portable relative bucket definitions.
+
+**Why:** Each developer's root index records their own membership and usable capture folders.
+
+**Superseded:** The nested wiki index as the active realm index in a bound workspace.
+
 
 ### 2026-11-19: Bind headless approval to the reviewed plan
 

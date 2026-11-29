@@ -104,24 +104,21 @@ Each phase's working state lives in one `atomic scratchpad` bundle per task — 
 Wikis are how Claude learns a codebase once instead of every session. Two scopes:
 
 - **Repo wiki**: `docs/wiki/` inside one repository. Build and framework facts, a domain map, cross-cutting notes. Plus one pointer card per domain under `<state-root>/rules/wiki/` (default `.atomic/rules/wiki/`), injected whenever Claude touches a file in that domain.
-- **Realm wiki and capture**: a folder holds repos and the material around them. Capture buckets carry indexes; existing realm wiki summaries and concerns remain readable and are maintained by their owners.
+- **Realm wiki and capture**: the realm itself is the wiki. Its root `index.md` links to member repos and capture buckets.
 
 ```text
 ~/work/acme/       the realm: repos + the material around them
 ├─ AGENTS.md       realm rules (plus a thin CLAUDE.md loader) — loaded from any session inside
+├─ index.md        member repo and capture bucket links
 ├─ billing-api/    repo · has its own wiki → linked
 ├─ gateway/        repo · has its own wiki → linked
 ├─ vendor-sdk/     repo · no wiki
-├─ research/       capture bucket: one folder per item, raw material in 01_raw/
-└─ wiki/           realm registry and existing pages
-   ├─ index.md     member registry + bucket listing
-   ├─ repos/       existing summaries
-   └─ concerns/    existing cross-repo notes
+└─ research/      capture bucket: one folder per item, raw material in 01_raw/
 ```
 
 Use `/setup-wiki` for missing repo setup and `/refresh-wiki` for an on-demand repo wiki refresh. Implementation uses the scan and task diff to update affected documentation before accepting a new baseline.
 
-For a linked realm wiki, exchange edits explicitly with `atomic realm sync`. See the [realm sharing guide](docs/guides/realm-sharing.md), [knowledge base](docs/guides/knowledge-base.md), and [repo wiki](docs/reference/repo-wiki.md).
+Run `atomic wiki scan` at the realm root to update its local index. Share selected content with teammates through `atomic realm share` and exchange edits with `atomic realm sync`. See the [realm sharing guide](docs/guides/realm-sharing.md), [knowledge base](docs/guides/knowledge-base.md), and [repo wiki](docs/reference/repo-wiki.md).
 
 
 ## 💭 Contributing & feedback

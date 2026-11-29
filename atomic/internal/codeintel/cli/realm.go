@@ -76,7 +76,7 @@ func RunCodeWithRealm(args []string, projectRoot, claudeMDPath string, stdout, s
 		return runRealmMember(args, res, stdout, stderr, stdin)
 
 	case realm.ScopeRealmAll:
-		return runRealmAll(args, projectRoot, res, claudeMDPath, stdout, stderr, stdin)
+		return runRealmAll(args, projectRoot, res, stdout, stderr, stdin)
 
 	default:
 		root, err := repoctx.Resolve("")
@@ -126,7 +126,7 @@ func runRealmMember(args []string, res realm.Resolution, stdout, stderr io.Write
 }
 
 // runRealmAll seeds config if absent, then fans out across non-excluded members.
-func runRealmAll(args []string, cwd string, res realm.Resolution, claudeMDPath string, stdout, stderr io.Writer, stdin io.Reader) int {
+func runRealmAll(args []string, cwd string, res realm.Resolution, stdout, stderr io.Writer, stdin io.Reader) int {
 	verb := args[0]
 	restArgs := args[1:]
 
@@ -140,7 +140,7 @@ func runRealmAll(args []string, cwd string, res realm.Resolution, claudeMDPath s
 
 	only, excl, cleanArgs := extractRealmFlags(restArgs)
 
-	members, cfgRes, code := prepareMembers(verb, cwd, res, claudeMDPath, only, excl, stdout, stderr, stdin, cleanArgs)
+	members, cfgRes, code := prepareMembers(verb, cwd, res, only, excl, stdout, stderr, stdin, cleanArgs)
 	if code >= 0 {
 		return code
 	}
@@ -167,15 +167,13 @@ func runRealmAll(args []string, cwd string, res realm.Resolution, claudeMDPath s
 func prepareMembers(
 	verb, cwd string,
 	res realm.Resolution,
-	claudeMDPath string,
 	only, excl []string,
 	stdout, stderr io.Writer,
 	stdin io.Reader,
 	cleanArgs []string,
 ) ([]realm.MemberEntry, realm.Resolution, int) {
 	if res.Config == nil && verb == "index" {
-		wikiIndexPath := filepath.Join(res.RealmRoot, "wiki", "index.md")
-		cfg, err := realm.SeedConfig(res.RealmRoot, wikiIndexPath)
+		cfg, err := realm.SeedConfig(res.RealmRoot, res.WikiIndexPath)
 		if err != nil {
 			fmt.Fprintf(stderr, "atomic code index: seed config: %v\n", err)
 			return nil, res, 1
@@ -183,7 +181,7 @@ func prepareMembers(
 		if cfg == nil {
 			// No <wiki-scan> block to seed from; a single-repo index at the
 			// realm root is unusual but harmless.
-			fmt.Fprintf(stderr, "atomic code index: no code.toml and no wiki/index.md with <wiki-scan> block; falling back to single-repo index at %s\n", cwd)
+			fmt.Fprintf(stderr, "atomic code index: no code.toml and no <wiki-scan> block at %s; falling back to single-repo index at %s\n", res.WikiIndexPath, cwd)
 			return nil, res, RunCode(append([]string{"index"}, cleanArgs...), cwd, stdout, stderr, stdin)
 		}
 		res.Config = cfg

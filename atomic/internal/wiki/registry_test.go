@@ -349,7 +349,7 @@ func TestWikiAction_ScanProjectsIntoOMPSteeringOnly(t *testing.T) {
 		t.Fatalf("wiki scan exit = %d:\n%s", code, buf.String())
 	}
 
-	index := filepath.Join(root, "wiki", "index.md")
+	index := filepath.Join(root, "index.md")
 	authority, err := NewWikiRegistry(home).Load()
 	if err != nil || len(authority) != 1 || authority[0] != index {
 		t.Fatalf("authority = %v, %v; want [%s]", authority, err, index)
@@ -472,7 +472,7 @@ func TestWikiAction_ScanWritesRegistryAndHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wikiIndexPath := filepath.Join(root, "wiki", "index.md")
+	wikiIndexPath := filepath.Join(root, "index.md")
 	if !strings.Contains(string(claudeContent), wikiIndexPath) {
 		t.Errorf("registry missing wiki index path %q in CLAUDE.md:\n%s", wikiIndexPath, claudeContent)
 	}
@@ -516,9 +516,8 @@ func TestWikiAction_NoRootFlag_UsesCwd(t *testing.T) {
 		t.Fatalf("wikiAction (no root flag) returned %d, output:\n%s", code, buf.String())
 	}
 
-	// The wiki should have been created at cwd/wiki.
-	if _, err := os.Stat(filepath.Join(cwd, "wiki", "index.md")); err != nil {
-		t.Fatalf("wiki/index.md not created under cwd: %v", err)
+	if _, err := os.Stat(filepath.Join(cwd, "index.md")); err != nil {
+		t.Fatalf("index.md not created under cwd: %v", err)
 	}
 }
 
@@ -587,7 +586,7 @@ func TestWikiAction_ScanWarnsOnUnusableScopeMarker(t *testing.T) {
 				t.Errorf("marker file rewritten: got %q, want %q", got, tc.content)
 			}
 			registry, err := NewWikiRegistry(home).Load()
-			if err != nil || len(registry) != 1 || registry[0] != filepath.Join(root, "wiki", "index.md") {
+			if err != nil || len(registry) != 1 || registry[0] != filepath.Join(root, "index.md") {
 				t.Errorf("wiki not registered after warning: err=%v registry=%v", err, registry)
 			}
 		})

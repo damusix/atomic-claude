@@ -766,6 +766,49 @@ func TestRealmCLIShareRetryPreviewsOnlyLocalCutover(t *testing.T) {
 	}
 }
 
+func TestRealmCLIShareChecklistReservesRealmIndex(t *testing.T) {
+	root, home, remote := newRealmShareCLIFixture(t)
+	t.Setenv("HOME", home)
+	t.Cleanup(config.SetHomeDirForTest(home))
+	writeSteeringTestFile(t, filepath.Join(root, "Index.md"), "# Local metadata\n")
+	for _, name := range []string{"index.md", "Index.md"} {
+		_, diag, code := runRealmShareCLI(t, home, name, "--remote", remote, "--dry-run")
+		if code == 0 || !strings.Contains(diag, "local realm index") {
+			t.Errorf("share %q: exit %d, stderr = %q", name, code, diag)
+		}
+	}
+	aliasCandidates, err := realmShareCandidates(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range aliasCandidates {
+		if strings.EqualFold(candidate.Path, "index.md") {
+			t.Errorf("checklist offers reserved path %q", candidate.Path)
+		}
+	}
+	if err := os.Remove(filepath.Join(root, "Index.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeSteeringTestFile(t, filepath.Join(root, "index.md"),
+		"<wiki-buckets>\n<bucket name=\"reports\" path=\"reports\"/>\n</wiki-buckets>\n")
+	writeSteeringTestFile(t, filepath.Join(root, "wiki", "index.md"),
+		"<wiki-buckets>\n<bucket name=\"notes\" path=\"notes\"/>\n</wiki-buckets>\n")
+	writeSteeringTestFile(t, filepath.Join(root, "reports", "draft.md"), "# Report\n")
+
+	candidates, err := realmShareCandidates(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := make(map[string]string, len(candidates))
+	for _, candidate := range candidates {
+		labels[candidate.Path] = candidate.Label
+	}
+	if labels["index.md"] != "" || labels["reports"] != "reports (bucket)" ||
+		labels["notes"] != "notes (directory)" || labels["wiki/index.md"] != "wiki/index.md (file)" {
+		t.Errorf("unexpected checklist candidates: %v", labels)
+	}
+}
+
 func TestRealmCLIShareChecklistCandidates(t *testing.T) {
 	root, home, remote := newRealmShareCLIFixture(t)
 	t.Setenv("HOME", home)

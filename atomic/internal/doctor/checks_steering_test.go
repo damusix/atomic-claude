@@ -127,14 +127,15 @@ func TestSteeringCheck_LoaderNeverWarnsAndBadValueDoes(t *testing.T) {
 	}
 }
 
-// docs/wiki and the realm wiki are pairs too: a CLAUDE.md beside their AGENTS.md
-// hides it the same way.
-func TestSteeringCheck_AgentsMDChecksEveryPairDir(t *testing.T) {
+func TestSteeringCheck_AgentsMDChecksOnlyRepoWikiPairs(t *testing.T) {
 	stubClaudeVersion(t, "2.1.322 (Claude Code)\n", nil)
-	for _, sub := range []string{"docs/wiki", "wiki"} {
-		t.Run(sub, func(t *testing.T) {
+	for _, tc := range []struct {
+		sub  string
+		want Severity
+	}{{"docs/wiki", WARN}, {"wiki", PASS}} {
+		t.Run(tc.sub, func(t *testing.T) {
 			root := steeringRepo(t, "agents-md")
-			dir := filepath.Join(root, filepath.FromSlash(sub))
+			dir := filepath.Join(root, filepath.FromSlash(tc.sub))
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -144,8 +145,8 @@ func TestSteeringCheck_AgentsMDChecksEveryPairDir(t *testing.T) {
 				}
 			}
 			r := RunCheckSteeringWith(root, t.TempDir())
-			if r.Severity != WARN || !strings.Contains(r.Detail, sub+"/CLAUDE.md") {
-				t.Errorf("result = %+v, want a WARN naming %s/CLAUDE.md", r, sub)
+			if r.Severity != tc.want || (tc.want == WARN && !strings.Contains(r.Detail, tc.sub+"/CLAUDE.md")) {
+				t.Errorf("result = %+v, want %v for %s", r, tc.want, tc.sub)
 			}
 		})
 	}
@@ -202,6 +203,50 @@ func TestSteeringCheck_FindsANonGitRealmRoot(t *testing.T) {
 	r := checkSteering(Opts{Home: t.TempDir()})
 	if r.Severity != WARN || !strings.Contains(r.Detail, "CLAUDE.md") {
 		t.Errorf("result = %+v, want the realm root checked", r)
+	}
+}
+
+func TestSteeringCheck_FindsARegistryOnlyRealmRoot(t *testing.T) {
+	stubClaudeVersion(t, "2.1.322 (Claude Code)\n", nil)
+	root, err := filepath.EvalSymlinks(steeringRepo(t, "agents-md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "CLAUDE.md"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	registry := config.WikisPath(home)
+	if err := os.MkdirAll(filepath.Dir(registry), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(registry, []byte("<wikis>\n- "+filepath.Join(root, "index.md")+"\n</wikis>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := gitToplevelFn
+	gitToplevelFn = func(string) string { return "" }
+	t.Cleanup(func() { gitToplevelFn = old })
+	t.Chdir(root)
+
+	opts := Opts{Home: home, ClaudeMDPath: filepath.Join(home, ".claude", "CLAUDE.md")}
+	r := checkSteering(opts)
+	if r.Severity != WARN || !strings.Contains(r.Detail, "CLAUDE.md") {
+		t.Errorf("result = %+v, want the registered realm root checked", r)
+	}
+	if err := os.Remove(filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	repoWiki := filepath.Join(root, "docs", "wiki")
+	if err := os.MkdirAll(repoWiki, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+		if err := os.WriteFile(filepath.Join(repoWiki, name), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := checkSteering(opts); r.Severity != PASS {
+		t.Errorf("result = %+v, want realm steering to ignore the repo-wiki pair", r)
 	}
 }
 

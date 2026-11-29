@@ -152,7 +152,7 @@ func (scope documentScope) listDirEntries(dirRel string, dir *os.File) (entries 
 	for _, e := range rawEntries {
 		name := e.Name()
 		isDir := e.IsDir()
-		if scope.bound {
+		if scope.restricted {
 			rel := filepath.ToSlash(filepath.Join(dirRel, name))
 			if e.Type()&os.ModeSymlink != 0 {
 				child, allowed := scope.open(rel)

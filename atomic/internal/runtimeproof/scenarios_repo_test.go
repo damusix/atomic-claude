@@ -76,8 +76,7 @@ func TestWorktreeSharesProjectKey(t *testing.T) {
 	recordScenario(t, ev)
 }
 
-// A realm may start from a non-Git root; its nested wiki becomes its own Git
-// repository and both get loader pairs.
+// A non-Git realm puts its index and guidance at the workspace root.
 func TestRealmInitialization(t *testing.T) {
 	realm := filepath.Join(isolatedHome(t), "realm")
 	if err := os.MkdirAll(realm, 0o755); err != nil {
@@ -90,10 +89,8 @@ func TestRealmInitialization(t *testing.T) {
 		t.Fatalf("realm scan: %v", err)
 	}
 	if _, err := wiki.InitRealmScope(realm); err != nil {
-		t.Fatalf("realm scaffold: %v", err)
+		t.Fatalf("realm scope: %v", err)
 	}
-	wikiDir := filepath.Join(realm, "wiki")
-	guidanceGit(t, wikiDir, "init", "-q", "-b", "main")
 
 	home := filepath.Join(isolatedHome(t), "atomic-home")
 	nativeRoot := filepath.Join(home, ".claude")
@@ -101,45 +98,41 @@ func TestRealmInitialization(t *testing.T) {
 		Scenario:  "cp8a/repo/realm-initialization",
 		Group:     "repo",
 		Engine:    "wiki + harness/claude",
-		Criterion: "realm init starts non-Git, keeps the realm root outside Git, and makes the nested wiki its own repository",
-		Command:   "wiki.Scan → wiki.InitRealmScope → claude.MigrateScope(realm, wiki)",
-		Paths:     []string{realm, wikiDir},
+		Criterion: "realm init and scan use a non-Git root without scaffolding a nested wiki",
+		Command:   "wiki.Scan → wiki.InitRealmScope → claude.MigrateScope(realm)",
+		Paths:     []string{realm},
 	}
 
-	for _, scope := range []claude.Scope{
-		{Dir: realm, Guidance: []byte("## Realm capture\n")},
-		{Dir: wikiDir, Guidance: []byte(guidanceWikiScope)},
-	} {
-		if _, err := claude.MigrateScope(claude.ScopeRequest{
-			Home:        home,
-			NativeRoot:  nativeRoot,
-			Target:      "claude:" + nativeRoot,
-			OperationID: "cp8a-realm",
-			Scope:       scope,
-		}); err != nil {
-			t.Fatalf("realm scope %s: %v", scope.Dir, err)
-		}
+	if _, err := claude.MigrateScope(claude.ScopeRequest{
+		Home:        home,
+		NativeRoot:  nativeRoot,
+		Target:      "claude:" + nativeRoot,
+		OperationID: "cp8a-realm",
+		Scope:       claude.Scope{Dir: realm, Guidance: []byte("## Realm capture\n")},
+	}); err != nil {
+		t.Fatalf("realm scope %s: %v", realm, err)
 	}
 	if _, err := os.Stat(filepath.Join(realm, ".git")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("realm initialization created a Git repository at the realm root")
 	}
-	if _, err := os.Stat(filepath.Join(wikiDir, ".git")); err != nil {
-		t.Errorf("the nested wiki is not its own Git repository: %v", err)
+	if _, err := os.Lstat(filepath.Join(realm, "wiki")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("realm setup created a nested wiki: %v", err)
 	}
-	for _, dir := range []string{realm, wikiDir} {
-		for _, name := range []string{"CLAUDE.md", "AGENTS.md"} {
-			path := filepath.Join(dir, name)
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("realm pair %s: %v", path, err)
-			}
-			if !managedfile.HasBlock(data) {
-				t.Errorf("%s carries no Atomic block", path)
-			}
+	for _, name := range []string{"CLAUDE.md", "AGENTS.md"} {
+		path := filepath.Join(realm, name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("realm pair %s: %v", path, err)
+		}
+		if !managedfile.HasBlock(data) {
+			t.Errorf("%s carries no Atomic block", path)
 		}
 	}
+	if _, err := os.Stat(filepath.Join(realm, "index.md")); err != nil {
+		t.Errorf("realm scan did not write the root index: %v", err)
+	}
 
-	ev.Outcome = "realm root stayed non-Git; nested wiki is its own repository; both loader pairs present"
+	ev.Outcome = "non-Git realm received its root index and loader pair; no nested wiki"
 	recordScenario(t, ev)
 }
 

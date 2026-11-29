@@ -19,6 +19,7 @@ import (
 
 func buildWikiCmd() *cobra.Command {
 	dispatch := func(args []string) { runWiki(args) }
+	const realmRootHelp = "realm root directory (default: containing realm or cwd)"
 	parent := &cobra.Command{
 		Use:   "wiki",
 		Short: "Wiki management (scan|stale|linkify|bucket|init)",
@@ -41,18 +42,18 @@ func buildWikiCmd() *cobra.Command {
 		}
 		parent.AddCommand(c)
 	}
-	addSub("scan", "Scaffold wiki/, scan repos, mark realm scope, register in ~/.atomic/wikis.md", "", func(c *cobra.Command) {
-		c.Flags().String("root", "", "root directory to scan (default: cwd)")
+	addSub("scan", "Update the realm's root index.md, mark realm scope, and register the index", "", func(c *cobra.Command) {
+		c.Flags().String("root", "", realmRootHelp)
 	})
 	addSub("stale", "Report membership drift: exit 0 none, 1 drift, 2 error (DRIFT lines on stdout)", "", func(c *cobra.Command) {
-		c.Flags().String("root", "", "root directory to check (default: cwd)")
+		c.Flags().String("root", "", realmRootHelp)
 	})
-	addSub("linkify", "Linkify path tokens in wiki artifacts in-place", "", func(c *cobra.Command) {
-		c.Flags().String("root", "", "realm root directory (default: cwd)")
+	addSub("linkify", "Linkify paths in the realm index and existing local legacy wiki pages", "", func(c *cobra.Command) {
+		c.Flags().String("root", "", realmRootHelp)
 	})
-	addSub("init", "Write the steering loader pair and the scope marker for --scope repo|realm (idempotent)", "", func(c *cobra.Command) {
-		c.Flags().String("scope", "", "scaffold scope: repo or realm (required)")
-		c.Flags().String("root", "", "root directory (default: cwd)")
+	addSub("init", "Mark scope; repo scope also sets up docs/wiki steering", "", func(c *cobra.Command) {
+		c.Flags().String("scope", "", "scope to mark: repo or realm (required)")
+		c.Flags().String("root", "", "scope root (default: cwd for repo; containing realm or cwd for realm)")
 	})
 
 	// The bucket intermediate routes through dispatch too, so the no-args
@@ -77,7 +78,7 @@ func buildWikiCmd() *cobra.Command {
 				return nil
 			},
 		}
-		c.Flags().String("root", "", "realm root directory (default: cwd)")
+		c.Flags().String("root", "", realmRootHelp)
 		if flagFn != nil {
 			flagFn(c)
 		}
@@ -87,7 +88,7 @@ func buildWikiCmd() *cobra.Command {
 	addBucketSub("list", "List registered buckets as name<TAB>path", "", nil)
 	addBucketSub("doc", "Scaffold <bucket>/<slug>/index.md and its 01_raw/ stage, then rebuild the bucket's indexes", "<bucket> <slug>", nil)
 	addBucketSub("skill", "Scaffold the realm per-bucket SKILL.md for <bucket> (no-op if present)", "<bucket>", nil)
-	addBucketSub("index", "Rebuild the <bucket-docs> region in one bucket (or all when omitted); unbound realms also refresh their bucket list", "[<bucket>]", nil)
+	addBucketSub("index", "Rebuild one or all bucket indexes and refresh the realm's bucket list", "[<bucket>]", nil)
 	parent.AddCommand(bucketParent)
 
 	return parent
@@ -108,19 +109,6 @@ func runWiki(args []string) {
 	steering := func() ([]string, error) { return wikiSteeringPaths(home) }
 	claudeMDPath := filepath.Join(home, ".claude", "CLAUDE.md")
 	options := wiki.ActionOptions{
-		ResolveImplicitRoot: func(cwd string) (string, error) {
-			root, linked, err := localRealmFromLink(cwd, claudeMDPath)
-			if err != nil {
-				return "", err
-			}
-			if !linked {
-				return cwd, nil
-			}
-			if root == "" {
-				return "", fmt.Errorf("%q is inside a symlink not owned by the local realm; specify the realm with --root", cwd)
-			}
-			return root, nil
-		},
 		ResolveRealmScaffoldRoot: func(root string, explicit bool) (string, error) {
 			return resolveRealmScaffoldRoot(root, explicit, claudeMDPath)
 		},
@@ -162,6 +150,15 @@ func resolveRealmScaffoldRoot(root string, explicit bool, claudeMDPath string) (
 			return "", fmt.Errorf("%q is inside a shared content symlink; use --root %q", root, realmRoot)
 		}
 		return "", fmt.Errorf("%q is inside a symlink not owned by the local realm; specify the realm with --root", root)
+	}
+	if !explicit {
+		location, found, err := wiki.FindRealm(root, claudeMDPath)
+		if err != nil {
+			return "", err
+		}
+		if found {
+			return location.Root, nil
+		}
 	}
 	return root, nil
 }

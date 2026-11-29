@@ -127,6 +127,7 @@ func TestWikiBucketCLIRealmSharingLifecycle(t *testing.T) {
 	writeSteeringTestFile(t, filepath.Join(legacyPath, "index.md"), "# Legacy notes\n")
 	writeSteeringTestFile(t, filepath.Join(publisher, wikiIndex), "# Shared wiki\n\n<wiki-buckets>\n"+
 		`<bucket name="`+legacy+`" path="`+filepath.ToSlash(legacyPath)+`"/>`+"\n</wiki-buckets>\n")
+	writeSteeringTestFile(t, filepath.Join(publisher, "index.md"), "# Local orientation\n")
 	writeSteeringTestFile(t, filepath.Join(publisher, sharedRealmInstructions), teamRealmGuidance)
 
 	sharedPaths := []string{"wiki/", sharedRealmInstructions}
@@ -164,6 +165,9 @@ func TestWikiBucketCLIRealmSharingLifecycle(t *testing.T) {
 	mustRunWikiBucketCLI(t, publisherHome, publisher, "add", sops)
 	if got := readSteeringTestFile(t, filepath.Join(publisher, wikiIndex)); got != sharedWiki {
 		t.Errorf("private bucket add changed the shared wiki: got %q, want %q", got, sharedWiki)
+	}
+	if got := readSteeringTestFile(t, filepath.Join(publisher, "index.md")); !strings.Contains(got, "[sops](sops/index.md)") {
+		t.Errorf("private bucket add did not update the local index:\n%s", got)
 	}
 	assertRealmShareCLIFile(t, publisher, sharedRealmInstructions, teamRealmGuidance, true)
 	if got := runGit(t, remote, "rev-parse", ref); got != base {
@@ -305,6 +309,9 @@ func TestWikiBucketCLIRealmSharingLifecycle(t *testing.T) {
 	if got := readSteeringTestFile(t, filepath.Join(receiver, sopsIndex)); !strings.Contains(got, "](receiver-checklist.md)") {
 		t.Errorf("shared index did not follow the receiver's owned bucket root:\n%s", got)
 	}
+	if got := readSteeringTestFile(t, filepath.Join(receiver, "index.md")); !strings.Contains(got, "[sops](sops/index.md)") {
+		t.Errorf("bucket index did not list the linked bucket in local orientation:\n%s", got)
+	}
 	if got := runGit(t, remote, "rev-parse", ref); got != published {
 		t.Errorf("receiving, linking, or local indexing advanced the remote: %q -> %q", published, got)
 	}
@@ -314,18 +321,19 @@ func TestWikiBucketCLIUnboundHome(t *testing.T) {
 	home := t.TempDir()
 	t.Chdir(t.TempDir())
 	const name = "home-notes"
-	wikiIndex := filepath.Join(home, "wiki", "index.md")
+	wikiIndex := filepath.Join(home, "index.md")
 	writeSteeringTestFile(t, wikiIndex, "# Home wiki\n")
 
 	mustRunWikiBucketCLI(t, home, home, "add", name)
 	bucket := filepath.Join(home, name)
 	assertWikiBucketCLIList(t, home, home, name+"\t"+bucket)
 	if got := readSteeringTestFile(t, wikiIndex); !strings.HasPrefix(got, "# Home wiki\n") || !strings.Contains(got, "<wiki-buckets>") {
-		t.Errorf("legacy add did not preserve the home wiki and write its registry:\n%s", got)
+		t.Errorf("bucket add did not preserve the home index and write its registry:\n%s", got)
 	}
 	if got := readSteeringTestFile(t, filepath.Join(bucket, "index.md")); !strings.Contains(got, "# "+name+"\n") {
-		t.Errorf("legacy add did not create the bucket index:\n%s", got)
+		t.Errorf("bucket add did not create the bucket index:\n%s", got)
 	}
+	assertRealmCLIPathAbsent(t, home, "wiki")
 }
 
 func TestWikiBucketCLIUnboundAddRequiresOperationLock(t *testing.T) {
@@ -345,6 +353,70 @@ func TestWikiBucketCLIUnboundAddRequiresOperationLock(t *testing.T) {
 		t.Errorf("bucket add did not refuse the unavailable operation lock: exit %d\nstdout: %s\nstderr: %s", code, out, diag)
 	}
 	unchanged(t)
+}
+
+func TestWikiCLIRealmRootOrientation(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	t.Chdir(root)
+	const steering = "# Personal guidance\n"
+	writeSteeringTestFile(t, filepath.Join(root, "AGENTS.md"), steering)
+	writeSteeringTestFile(t, filepath.Join(root, "CLAUDE.md"), steering)
+	run := func(args ...string) string {
+		t.Helper()
+		out, diag, code := runAtomicCLIFull(t, home, []string{"PATH=" + os.Getenv("PATH")}, append([]string{"root", "wiki"}, args...)...)
+		if code != 0 {
+			t.Fatalf("wiki %v: exit %d\nstdout: %s\nstderr: %s", args, code, out, diag)
+		}
+		return out
+	}
+
+	run("init", "--scope", "realm")
+	assertRealmCLIPathAbsent(t, root, "wiki")
+	assertRealmCLIPathAbsent(t, root, "index.md")
+	if got := readSteeringTestFile(t, config.RepoConfigPath(root)); !strings.Contains(got, `scope = "realm"`) {
+		t.Fatalf("realm init did not set the marker: %s", got)
+	}
+	const member = "repos/service"
+	writeSteeringTestFile(t, filepath.Join(root, member, "README.md"), "# Member\n")
+	runGit(t, filepath.Join(root, member), "init", "--quiet")
+	t.Chdir(filepath.Join(root, member))
+	run("init", "--scope", "repo")
+	assertRealmCLIPathAbsent(t, filepath.Join(root, member), "index.md")
+	if got := readSteeringTestFile(t, config.RepoConfigPath(filepath.Join(root, member))); !strings.Contains(got, `scope = "repo"`) {
+		t.Fatalf("repo init did not set the member marker: %s", got)
+	}
+	if out := run("scan"); !strings.Contains(out, "pending "+member+"\n") {
+		t.Fatalf("implicit scan did not use the containing realm:\n%s", out)
+	}
+	indexPath := filepath.Join(root, "index.md")
+	if data := readSteeringTestFile(t, indexPath); !strings.Contains(data, member) {
+		t.Errorf("root orientation has no member link:\n%s", data)
+	}
+	if data := readSteeringTestFile(t, config.WikisPath(home)); !strings.Contains(data, indexPath) {
+		t.Errorf("registry has no realm root index:\n%s", data)
+	}
+	assertRealmCLIPathAbsent(t, root, "wiki")
+	assertRealmCLIPathAbsent(t, filepath.Join(root, member), "index.md")
+	assertRealmShareCLIFile(t, root, "AGENTS.md", steering, false)
+	assertRealmShareCLIFile(t, root, "CLAUDE.md", steering, false)
+
+	t.Run("stale from member is read-only", func(t *testing.T) {
+		unchanged := unchangedRealmCLITrees(t, root, home)
+		run("stale")
+		unchanged(t)
+	})
+	run("bucket", "add", "notes")
+	t.Chdir(filepath.Join(root, "notes"))
+	run("bucket", "doc", "notes", "entry")
+	run("bucket", "index")
+	if index := readSteeringTestFile(t, indexPath); !strings.Contains(index, "[notes](notes/index.md)") {
+		t.Errorf("root orientation has no bucket link:\n%s", index)
+	}
+	if bucket := readSteeringTestFile(t, filepath.Join(root, "notes", "index.md")); !strings.Contains(bucket, "[entry](entry/index.md)") {
+		t.Errorf("capture indexing did not link the scaffolded entry:\n%s", bucket)
+	}
+	assertRealmCLIPathAbsent(t, root, "wiki")
+	assertRealmCLIPathAbsent(t, filepath.Join(root, "notes"), "wiki")
 }
 
 func TestWikiInitCLILinkedSharedWiki(t *testing.T) {
@@ -389,8 +461,8 @@ func TestWikiInitCLILinkedSharedWiki(t *testing.T) {
 			}
 			out, diag, code := runAtomicCLIFull(t, home, env, args...)
 			if mode == "explicit root from linked descendant" {
-				if code == 0 && !strings.Contains(out, "using existing shared wiki "+wikiDir+"\n") {
-					t.Errorf("wiki init succeeded without using the consuming realm's wiki %s\nstdout: %s\nstderr: %s", wikiDir, out, diag)
+				if code != 1 || !strings.Contains(diag, "use --root "+strconv.Quote(root)) {
+					t.Errorf("wiki init did not direct the user to %s: exit %d\nstdout: %s\nstderr: %s", root, code, out, diag)
 				}
 			} else if code != 0 {
 				t.Errorf("wiki init: exit %d\nstdout: %s\nstderr: %s", code, out, diag)
@@ -408,7 +480,7 @@ func TestWikiInitCLILinkedSharedWiki(t *testing.T) {
 	}
 }
 
-func TestWikiInitCLIRejectsUnownedWikiLink(t *testing.T) {
+func TestWikiInitCLIIgnoresUnownedWikiLink(t *testing.T) {
 	for _, mode := range []string{"marked realm", "no scope marker"} {
 		t.Run(mode, func(t *testing.T) {
 			root, home, target := t.TempDir(), t.TempDir(), t.TempDir()
@@ -420,12 +492,17 @@ func TestWikiInitCLIRejectsUnownedWikiLink(t *testing.T) {
 			if err := os.Symlink(target, filepath.Join(root, "wiki")); err != nil {
 				t.Fatal(err)
 			}
-			unchanged := unchangedRealmCLITrees(t, root, target)
+			unchanged := unchangedRealmCLITrees(t, target)
 
 			out, diag, code := runAtomicCLIFull(t, home, []string{"PATH=" + os.Getenv("PATH")},
 				"root", "wiki", "init", "--scope", "realm", "--root", root)
-			if code == 0 {
-				t.Errorf("wiki init accepted an unowned wiki symlink\nstdout: %s\nstderr: %s", out, diag)
+			if code != 0 {
+				t.Errorf("unowned legacy wiki link blocked root init: exit %d\nstdout: %s\nstderr: %s", code, out, diag)
+			}
+			assertRealmShareCLIFile(t, root, "wiki/index.md", "# Local wiki\n", false)
+			assertRealmCLIPathAbsent(t, root, "index.md")
+			if got := readSteeringTestFile(t, config.RepoConfigPath(root)); !strings.Contains(got, `scope = "realm"`) {
+				t.Fatalf("realm init did not set the marker: %s", got)
 			}
 			unchanged(t)
 		})
@@ -465,8 +542,7 @@ func TestWikiScanCLILinkedDescendant(t *testing.T) {
 	wikiIndex := filepath.Join(root, "wiki", "index.md")
 	descendant := filepath.Join(root, "wiki", "topics")
 	writeSteeringTestFile(t, wikiIndex, "# Shared wiki\n")
-	// The existing index stops an unchecked scan before it can write.
-	writeSteeringTestFile(t, filepath.Join(descendant, "wiki", "index.md"), "# Authored topic wiki\n")
+	writeSteeringTestFile(t, filepath.Join(descendant, "index.md"), "# Authored topic index\n")
 	share := []string{"wiki/", "--remote", remote, "--branch", shareBranch}
 	review := previewRealmReview(t, home, "share", share...)
 	mustRunRealmCLI(t, home, "share", append(share, "--yes", "--review", review)...)
@@ -491,8 +567,8 @@ func TestWikiScanCLILinkedDescendant(t *testing.T) {
 		if code != 0 || !strings.Contains(out, "pending "+member+"\n") {
 			t.Errorf("wiki scan did not discover the consuming realm's member: exit %d\nstdout: %s\nstderr: %s", code, out, diag)
 		}
-		if got := readSteeringTestFile(t, config.WikisPath(home)); !strings.Contains(got, wikiIndex) || strings.Contains(got, descendant) {
-			t.Errorf("wiki scan did not register only the consuming realm's wiki:\n%s", got)
+		if got := readSteeringTestFile(t, config.WikisPath(home)); !strings.Contains(got, filepath.Join(root, "index.md")) || strings.Contains(got, wikiIndex) || strings.Contains(got, descendant) {
+			t.Errorf("wiki scan did not register only the consuming realm's root index:\n%s", got)
 		}
 		unchanged(t)
 	})
@@ -531,7 +607,6 @@ func TestWikiScanCLILinkedSharedWiki(t *testing.T) {
 	const (
 		sharedBucket  = "team-notes"
 		privateBucket = "local-notes"
-		wikiBucket    = "wiki-notes"
 		member        = "repos/scan-service"
 		noteLink      = "](scan-note.md)"
 	)
@@ -552,16 +627,9 @@ func TestWikiScanCLILinkedSharedWiki(t *testing.T) {
 	}
 
 	mustRunWikiBucketCLI(t, home, root, "add", privateBucket)
-	manifest := filepath.Join(realmCLIManagedClone(t, home), "realm.toml")
-	writeSteeringTestFile(t, manifest, readSteeringTestFile(t, manifest)+`
-[[buckets]]
-name = "`+wikiBucket+`"
-path = "wiki"
-`)
 	assertWikiBucketCLIList(t, home, root,
 		privateBucket+"\t"+filepath.Join(root, privateBucket),
 		sharedBucket+"\t"+filepath.Join(root, sharedBucket),
-		wikiBucket+"\t"+wikiDir,
 	)
 
 	buckets := []string{privateBucket, sharedBucket}
@@ -598,25 +666,25 @@ path = "wiki"
 	if got := readSteeringTestFile(t, wikiIndex); got != centralBefore {
 		t.Errorf("wiki scan changed the shared wiki index:\ngot:  %q\nwant: %q", got, centralBefore)
 	}
-	if got := readSteeringTestFile(t, filepath.Join(descendant, "index.md")); !strings.Contains(got, noteLink) {
-		t.Errorf("wiki scan did not generate the descendant bucket index:\n%s", got)
-	}
+	assertRealmCLIPathAbsent(t, descendant, "index.md")
 	for _, name := range buckets {
 		if got := readSteeringTestFile(t, filepath.Join(root, name, "index.md")); !strings.Contains(got, noteLink) {
 			t.Errorf("wiki scan did not rebuild the %s bucket index:\n%s", name, got)
 		}
 	}
 	for _, path := range []string{filepath.Join(config.Dir(home), "wikis.md"), localSteering} {
-		if got := readSteeringTestFile(t, path); !strings.Contains(got, wikiIndex) {
-			t.Errorf("wiki scan did not register the consuming realm in %s:\n%s", path, got)
+		if got := readSteeringTestFile(t, path); !strings.Contains(got, filepath.Join(root, "index.md")) || strings.Contains(got, wikiIndex) {
+			t.Errorf("wiki scan did not register the consuming realm's root index in %s:\n%s", path, got)
 		}
 	}
 	assertRealmShareCLIFile(t, root, sharedRealmInstructions, teamRealmGuidance, true)
 	assertRealmCLIPathAbsent(t, wikiDir, ".git")
 
-	mustRunWikiBucketCLI(t, home, root, "index", wikiBucket)
-	if got := readSteeringTestFile(t, wikiIndex); !strings.Contains(got, noteLink) {
-		t.Errorf("explicit bucket index did not rebuild the shared wiki index:\n%s", got)
+	localIndex := readSteeringTestFile(t, filepath.Join(root, "index.md"))
+	for _, name := range buckets {
+		if !strings.Contains(localIndex, "["+name+"]("+name+"/index.md)") {
+			t.Errorf("local realm index omitted %s:\n%s", name, localIndex)
+		}
 	}
 }
 

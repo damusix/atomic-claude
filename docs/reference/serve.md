@@ -27,8 +27,8 @@ The server shuts down cleanly on SIGINT. It prints the URL on start; under a wil
 
 | Detected shape | Scope | What is served |
 |---------------|-------|----------------|
-| Registered `<wikis>` realm root | **Realm** | Full realm: nav tree (Realm / Repos / Concerns / Buckets / External), graph mode (the whole-realm docs graph, and a code graph per member via a picker), federated code search across all members. The landing page is the realm index (`wiki/index.md`). |
-| Inside a member repo with a wiki | **Member** | Realm nav and realm chrome, rooted at the realm root; code search targets the single member's index. |
+| Realm root | **Realm** | Realm navigation and docs graph, per-member code graphs, and federated code search. The landing page is the root `index.md`; run an explicit scan if the index is missing. |
+| Inside a member repo with a wiki | **Member** | Realm navigation with pages, source access, and code search scoped to the member repo. The landing page is the member's `README.md`. |
 | Bare repo (code index optional) | **Repo** | Pages, plus code intelligence when an index exists — docs-only when absent. No wiki chrome. The landing page is the repo `README.md`. |
 
 The resolved scope reaches the client as `GET /api/status`'s `isRealmScope` field and `GET /api/nav`'s `scope` field, consumed by the Status page and the nav tree.
@@ -54,7 +54,7 @@ Git ignore rules govern enumeration only: an ignored file can still render by pa
 
 In a bound realm, the server excludes private state from enumeration and rejects direct `GET /api/page/<relpath>` and `GET /api/file/<relpath>` requests for it. The dot-directory exceptions above do not expose that state.
 
-The server presents a declared shared wiki or bucket root at its realm-local URL only while it can verify the link belongs to the binding. For example, a linked wiki page opens at `/page/wiki/index.md`; the managed checkout does not get its own URLs.
+The server presents declared shared folders at their realm-local URLs only while it can verify their link belongs to the binding. For example, a linked bucket opens at `/page/research/index.md`; the managed checkout does not get its own URLs.
 
 ## The interface
 

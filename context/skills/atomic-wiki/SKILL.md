@@ -23,7 +23,7 @@ Conversational entry point for wiki and capture-bucket operations.
 
 ## Realm resolution
 
-Run `atomic where --json` to locate the realm. The global `<wikis>` block projects `~/.atomic/wikis.md`; each realm entry points to `<realm-root>/wiki/index.md`. Target the logical realm root, not the managed checkout.
+Run `atomic where --json` to locate the logical realm root, not the managed checkout. The realm itself is the wiki: its local `index.md` lists member repos and capture buckets. The global `<wikis>` block projects registered realm index paths from `~/.atomic/wikis.md`.
 
 - **Inside a realm**: run bucket commands with `--root <realm-root>`. Check `atomic --repo <realm-root> realm status --json` for a binding and received paths. Diagnose status errors other than an unbound realm.
 - **No registered realm + setup intent**: run `atomic wiki scan --root <realm-root>`. Ask which folder to use only if the intended root is ambiguous.
@@ -53,7 +53,7 @@ Ask for the bucket's purpose and fill its root `index.md` purpose and `## Conven
 
 | Realm | Purpose and registration |
 |---|---|
-| Unbound | `bucket add` registers the path in `wiki/index.md` and creates a `## Capture surfaces` bullet in `AGENTS.md` or `CLAUDE.md`. Fill its description placeholder. |
+| Unbound | `bucket add` registers the path in the root `index.md` and creates a `## Capture surfaces` bullet in `AGENTS.md` or `CLAUDE.md`. Fill its description placeholder. |
 | Bound | `bucket add` registers the bucket privately in `<state-root>/realm-share.toml`. Add a purpose hint only to existing local private notes, if appropriate. Do not expose the private path or purpose in shared wiki, team instructions, or a loader. |
 
 Registering a bucket does not publish it. Promote only on explicit request: preview `atomic realm share --dry-run <bucket>/` and review the folder and registration before approval. A first share needs `--remote <git-url>` for an existing empty remote. To apply `share` or `link` without a prompt, repeat the explicit inputs with `--yes --review <digest>` from the approved preview. Receiving a bucket with `sync` does not link it. Do not `sync` as a side effect of capture.
@@ -64,7 +64,7 @@ When the user wants a new item inside a registered bucket, or asks about a bucke
 
 - `atomic wiki bucket doc <bucket> <slug>` scaffolds `<bucket>/<slug>/index.md` and `<bucket>/<slug>/01_raw/index.md`. Later stages are numbered folders the user adds. It refuses existing targets and skipped folder names.
 - `atomic wiki bucket skill <bucket>` scaffolds `<realm-root>/.claude/skills/<bucket>-management/SKILL.md`, pre-filled with the bucket's purpose. It does nothing if the file exists.
-- `atomic wiki bucket index [<bucket>]` rebuilds `<bucket-docs>` for one bucket, or all usable registrations when omitted. It rebuilds `<wiki-bucket-list>` only in an unbound realm. `atomic wiki scan` also rebuilds eligible bucket indexes.
+- `atomic wiki bucket index [<bucket>]` rebuilds `<bucket-docs>` for one bucket, or all usable registrations when omitted. It also updates the local realm's bucket list. `atomic wiki scan` rebuilds eligible bucket indexes too.
 
 Start at the bucket's root `index.md` and descend one index at a time. See `references/realm.md` for frontmatter and managed regions.
 
@@ -72,16 +72,16 @@ Start at the bucket's root `index.md` and descend one index at a time. See `refe
 
 When the user asks to set up a wiki for a folder of projects:
 
-1. Run `atomic wiki scan --root <realm-root>` to scaffold `wiki/` and classify member repos.
+1. Run `atomic wiki scan --root <realm-root>` to update the root `index.md` with member repos. The first scan in an older realm carries forward local bucket registrations without moving the old files.
 2. Offer bucket names such as `research`, `notes`, and `tickets`; the user chooses.
 3. Register chosen buckets and fill their purpose using the route above.
 
 ## Query and staleness
 
-- **"what does my wiki know about X"**: Read `wiki/index.md` and the indexes returned by `atomic wiki bucket list`. Read relevant existing pages and summarize what is present; say if nothing matches.
-- **"is my wiki stale"**: Run `atomic wiki stale --root <realm-root>` and report its output and exit status. This is an explicit check, not a request to refresh or synthesize prose.
+- **"what does my wiki know about X"**: Read the realm's root `index.md` and the indexes returned by `atomic wiki bucket list`. Read relevant existing pages and summarize what is present; say if nothing matches.
+- **"is my wiki stale"**: Run `atomic wiki stale --root <realm-root>` and report its output and exit status. If no scan baseline exists, report that and stop. A check is not permission to scan, initialize, or create anything.
 
-`<wiki-scan>` and `<wiki-buckets>` in `wiki/index.md` are code-owned. Do not hand-edit them.
+`<wiki-scan>`, `<wiki-member-list>`, `<wiki-buckets>`, and `<wiki-bucket-list>` in the root `index.md` are code-owned. Do not hand-edit them. The realm index is local and cannot be shared.
 
 <constraints>
 

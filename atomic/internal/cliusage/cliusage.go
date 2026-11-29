@@ -580,7 +580,7 @@ var commands = []Command{
 		Path:        []string{"wiki", "scan"},
 		Args:        "",
 		Flags:       []string{"--root"},
-		Description: "Scaffold wiki/, scan repos, mark realm scope, register in ~/.atomic/wikis.md",
+		Description: "Update the realm's root index.md, mark realm scope, and register the index",
 	},
 	{
 		Path:        []string{"wiki", "stale"},
@@ -592,13 +592,13 @@ var commands = []Command{
 		Path:        []string{"wiki", "linkify"},
 		Args:        "",
 		Flags:       []string{"--root"},
-		Description: "Linkify path tokens in wiki artifacts in-place",
+		Description: "Linkify paths in the realm index and existing local legacy wiki pages",
 	},
 	{
 		Path:        []string{"wiki", "init"},
 		Args:        "",
 		Flags:       []string{"--scope", "--root"},
-		Description: "Write the steering loader pair and the scope marker for --scope repo|realm (idempotent)",
+		Description: "Mark scope; repo scope also sets up docs/wiki steering",
 	},
 	{
 		Path:        []string{"wiki", "bucket", "add"},
@@ -628,7 +628,7 @@ var commands = []Command{
 		Path:        []string{"wiki", "bucket", "index"},
 		Args:        "[<bucket>]",
 		Flags:       []string{"--root"},
-		Description: "Rebuild the <bucket-docs> region in one bucket (or all when omitted); unbound realms also refresh their bucket list",
+		Description: "Rebuild one or all bucket indexes and refresh the realm's bucket list",
 	},
 	{
 		Path:        []string{"prompt", "git-cleanup"},

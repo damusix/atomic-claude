@@ -125,6 +125,36 @@ func TestAPIStatus_AllFresh(t *testing.T) {
 	}
 }
 
+func TestAPIStatus_RealmWithoutIndexBaseline(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "wiki", "index.md"), "<wiki-scan>\n<repo path=\"legacy\" status=\"pending\"/>\n</wiki-scan>\n")
+	handler := serve.NewAPIStatusHandler(serve.HealthOptions{
+		RealmRoot:    root,
+		IsRealmScope: true,
+		IndexHealthSeam: func(string) serve.IndexHealthResult {
+			return serve.IndexHealthResult{Severity: "PASS"}
+		},
+	})
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rr.Code, rr.Body.String())
+	}
+	var got struct {
+		Wiki struct {
+			AllFresh        bool     `json:"allFresh"`
+			MissingBaseline bool     `json:"missingBaseline"`
+			StaleRepos      []string `json:"staleRepos"`
+		} `json:"wiki"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Wiki.AllFresh || !got.Wiki.MissingBaseline || len(got.Wiki.StaleRepos) != 0 {
+		t.Errorf("wiki status = %+v, want a missing baseline and no drifted members", got.Wiki)
+	}
+}
+
 // No WikiStalenessSeam is supplied: repo scope must never reach for one.
 func TestAPIStatus_RepoScope_NoWikiSeamCalled(t *testing.T) {
 	handler := serve.NewAPIStatusHandler(serve.HealthOptions{

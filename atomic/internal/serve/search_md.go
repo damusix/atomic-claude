@@ -22,7 +22,7 @@ type MdSearchOptions struct {
 }
 
 type mdSearchHandler struct {
-	navRoot string
+	documents documentSource
 }
 
 // mdMatch is one matching line inside a .md file.
@@ -41,7 +41,7 @@ func (h *mdSearchHandler) search(query string) ([]mdMatch, bool) {
 	var matches []mdMatch
 	truncated := false
 
-	scope := loadDocumentScope(h.navRoot)
+	scope := h.documents.load()
 	// The walk's error return is the cap sentinel, not a failure.
 	_ = scope.walk(".", func(relPath, _ string, d fs.DirEntry) error {
 		if d.IsDir() || !strings.HasSuffix(d.Name(), ".md") || hiddenFile(d.Name()) {

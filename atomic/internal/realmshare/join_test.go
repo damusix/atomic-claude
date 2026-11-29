@@ -101,6 +101,51 @@ func TestJoinUsesAdvertisedRefAndPreviewsCollisions(t *testing.T) {
 	}
 }
 
+func TestJoinAndLinkProtectLocalIndexOfNestedRealmNamedWiki(t *testing.T) {
+	const index = "wiki/index.md"
+	definition := strings.NewReplacer(
+		`destination = "wiki"`, `destination = "team-wiki"`,
+		`destination = "guide.md"`, `destination = "wiki/index.md"`,
+	).Replace(portableManifest)
+	publisher := newJoinPublisher(t, definition)
+	publishJoinFixture(t, publisher)
+	markNestedRealm := func(t *testing.T, receiver shareFixture) {
+		t.Helper()
+		if _, err := config.EnsureScopeMarker(filepath.Join(receiver.realm, "wiki"), "realm"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const protection = "local index of a nested realm"
+	t.Run("join", func(t *testing.T) {
+		receiver := newJoinReceiver(t, publisher.remote)
+		markNestedRealm(t, receiver)
+		if _, err := Join(t.Context(), receiver.realm, receiver.remote); err == nil || !strings.Contains(err.Error(), protection) {
+			t.Fatalf("join accepted a mapping to a nested realm's local index: %v", err)
+		}
+		assertRealmshareAbsent(t, filepath.Join(receiver.state, bindingName))
+		assertRealmshareAbsent(t, joinFixtureClonePath(receiver))
+		assertRealmshareAbsent(t, filepath.Join(receiver.realm, index))
+	})
+	t.Run("review and apply", func(t *testing.T) {
+		receiver := newJoinReceiver(t, publisher.remote)
+		if err := os.Mkdir(filepath.Join(receiver.realm, "wiki"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Join(t.Context(), receiver.realm, receiver.remote); err != nil {
+			t.Fatal(err)
+		}
+		plan := previewRealmLink(t, receiver.realm, index)
+		markNestedRealm(t, receiver)
+		if _, err := PreviewLink(t.Context(), receiver.realm, []string{index}); err == nil || !strings.Contains(err.Error(), protection) {
+			t.Fatalf("link review accepted a mapping to a nested realm's local index: %v", err)
+		}
+		if err := ApplyLink(t.Context(), plan); err == nil || !strings.Contains(err.Error(), protection) {
+			t.Fatalf("link applied an approval that predated the nested realm: %v", err)
+		}
+		assertRealmshareAbsent(t, filepath.Join(receiver.realm, index))
+	})
+}
+
 func TestJoinResolvesSameCommitBranchesFromAdvertisedSymref(t *testing.T) {
 	publisher := newJoinPublisher(t, portableManifest)
 	revision := publishJoinFixture(t, publisher)

@@ -231,7 +231,7 @@ flowchart TD
 
 - **callers**: `atomic repo init` converts the repository root. `atomic update` converts `cwdSteeringRoot`, the repository holding the working directory or else the realm root above it, and reports `skipped steering conversion` on failure.
 - **code-index block**: in a realm, `MoveCodeIndexBlock` moves the code-index block to the mode's realm file first, so the pair converters see the root files without it.
-- **pairs converted**: `ConvertScope` reshapes the root pair through `runScope` with the on-disk block reused. `wiki.ConvertSteeringPair` then visits [`docs/wiki/`](.) (or `wiki/` in a realm) and the root, skipping a pair with neither file and never creating a loader beside a bare root `AGENTS.md`.
+- **pairs converted**: `ConvertScope` reshapes the root pair through `runScope` with the on-disk block reused. `wiki.ConvertSteeringPair` visits [`docs/wiki/`](.) and the root for a repo, and only the root for a realm. It skips empty pairs and does not create a loader beside a bare root `AGENTS.md`.
 - **reported lines**: each changed path prints `steering (<mode>): updated <path>`, and each kept file prints its note.
 
 `Renderer.LoaderPair` and `MigrationRequest.Scopes` have no production caller. `claude.Migrate` resolves each requested scope's mode before `MigrateScope`, and `wiki.InitRepoScope` and `wiki.InitRealmScope` write a new scope pair.

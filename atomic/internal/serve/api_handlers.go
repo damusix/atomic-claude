@@ -47,7 +47,7 @@ func writeAPIError(w http.ResponseWriter, status int, msg string) {
 }
 
 func writeDocumentPathError(w http.ResponseWriter, scope documentScope, rel string) {
-	if !scope.bound {
+	if !scope.restricted {
 		if _, contained := safeResolve(scope.root, rel); contained {
 			writeAPIError(w, http.StatusNotFound, "not found: "+rel)
 			return
@@ -84,6 +84,10 @@ type apiPageDirResponse struct {
 
 // NewAPIPageHandler serves GET /api/page/<relpath>.
 func NewAPIPageHandler(root string, g graphProvider, landing string) http.Handler {
+	return (documentSource{root: root}).pageHandler(g, landing)
+}
+
+func (documents documentSource) pageHandler(g graphProvider, landing string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		relPath := strings.TrimPrefix(r.URL.Path, "/api/page/")
 		// An empty relpath is the SPA's "/" request: the server owns scope
@@ -92,7 +96,7 @@ func NewAPIPageHandler(root string, g graphProvider, landing string) http.Handle
 			relPath = landing
 		}
 
-		scope := loadDocumentScope(root)
+		scope := documents.load()
 		file, ok := scope.open(relPath)
 		if !ok {
 			writeDocumentPathError(w, scope, relPath)
@@ -155,6 +159,10 @@ type apiFileResponse struct {
 
 // NewAPIFileHandler serves GET /api/file/<relpath>.
 func NewAPIFileHandler(root string) http.Handler {
+	return (documentSource{root: root}).fileHandler()
+}
+
+func (documents documentSource) fileHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		relPath := strings.TrimPrefix(r.URL.Path, "/api/file/")
 		if relPath == "" || relPath == "/" {
@@ -162,7 +170,7 @@ func NewAPIFileHandler(root string) http.Handler {
 			return
 		}
 
-		scope := loadDocumentScope(root)
+		scope := documents.load()
 		file, ok := scope.open(relPath)
 		if !ok {
 			writeDocumentPathError(w, scope, relPath)
@@ -204,6 +212,10 @@ type apiRailResponse struct {
 
 // NewAPIRailHandler serves GET /api/rail/<relpath>.
 func NewAPIRailHandler(root string, g graphProvider) http.Handler {
+	return (documentSource{root: root}).railHandler(g)
+}
+
+func (documents documentSource) railHandler(g graphProvider) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		relPath := strings.TrimPrefix(r.URL.Path, "/api/rail/")
 		if relPath == "" || relPath == "/" {
@@ -216,7 +228,7 @@ func NewAPIRailHandler(root string, g graphProvider) http.Handler {
 			return
 		}
 
-		scope := loadDocumentScope(root)
+		scope := documents.load()
 		file, ok := scope.open(relPath)
 		if !ok {
 			writeDocumentPathError(w, scope, relPath)
@@ -325,7 +337,11 @@ type apiMdSearchResponse struct {
 
 // NewAPIMdSearchHandler serves GET /api/search/md?q=…
 func NewAPIMdSearchHandler(opts MdSearchOptions) http.Handler {
-	h := &mdSearchHandler{navRoot: opts.NavRoot}
+	return (documentSource{root: opts.NavRoot}).mdSearchAPI()
+}
+
+func (documents documentSource) mdSearchAPI() http.Handler {
+	h := mdSearchHandler{documents: documents}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
 		if query == "" {
@@ -435,6 +451,10 @@ type apiSearchStreamMemberInfo struct {
 // NewAPISearchStreamHandler serves GET /api/search/stream?q=&src=, emitting an
 // "md" event, one "code" event per member as its search completes, then "end".
 func NewAPISearchStreamHandler(opts SearchStreamOptions) http.Handler {
+	return (documentSource{root: opts.NavRoot}).searchStreamAPI(opts)
+}
+
+func (documents documentSource) searchStreamAPI(opts SearchStreamOptions) http.Handler {
 	fn := opts.SearchFn
 	if fn == nil {
 		fn = DefaultMemberSearchFn()
@@ -461,7 +481,7 @@ func NewAPISearchStreamHandler(opts SearchStreamOptions) http.Handler {
 		}
 
 		if src == "md" || src == "all" {
-			mh := &mdSearchHandler{navRoot: opts.NavRoot}
+			mh := mdSearchHandler{documents: documents}
 			matches, truncated := mh.search(q)
 			writeSSEJSON(w, flusher, "md", apiMdSearchResponseFrom(q, matches, truncated))
 		}

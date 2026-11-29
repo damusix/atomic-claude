@@ -15,9 +15,8 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/config"
 )
 
-// ActionOptions provides realm-sharing resolution for wiki commands.
+// ActionOptions resolves realm roots and sharing state for wiki commands.
 type ActionOptions struct {
-	ResolveImplicitRoot      func(string) (string, error)
 	ResolveRealmScaffoldRoot func(root string, explicit bool) (string, error)
 	Buckets                  func(string) (BucketView, error)
 	AddBucket                func(realmRoot, name string, prepare func(string) error, legacy func() error) error
@@ -39,9 +38,9 @@ func WikiAction(args []string, home string, steering func() ([]string, error), c
 	case "scan":
 		return o.scanAction(args[1:], home, steering, cwd, out)
 	case "stale":
-		return wikiStaleAction(args[1:], cwd, out)
+		return o.wikiStaleAction(args[1:], cwd, out)
 	case "linkify":
-		return wikiLinkifyAction(args[1:], cwd)
+		return o.wikiLinkifyAction(args[1:], cwd)
 	case "bucket":
 		return o.bucketAction(args[1:], cwd, out)
 	case "init":
@@ -56,24 +55,10 @@ func wikiAction(args []string, home string, steering func() ([]string, error), c
 	return WikiAction(args, home, steering, cwd, out)
 }
 
-func (o ActionOptions) implicitRoot(cwd string) (string, error) {
-	if o.ResolveImplicitRoot == nil {
-		return cwd, nil
-	}
-	return o.ResolveImplicitRoot(cwd)
-}
-
 func (o ActionOptions) resolveScaffoldRoot(root, cwd string, realm bool) (string, error) {
 	explicit := root != ""
 	if !explicit {
 		root = cwd
-		if realm && o.ResolveRealmScaffoldRoot == nil {
-			var err error
-			root, err = o.implicitRoot(cwd)
-			if err != nil {
-				return "", err
-			}
-		}
 	}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -98,35 +83,24 @@ func (o ActionOptions) bucketEntries(root string) (BucketView, []BucketEntry, er
 		return view, nil, err
 	}
 	if view.Bound {
-		return view, view.entries(), nil
+		return view, realmBucketEntries(root, view.entries()), nil
 	}
-	indexPath := filepath.Join(root, "wiki", "index.md")
-	if isBucketSymlink(indexPath) {
-		return view, nil, nil
-	}
-	entries, err := readBucketEntries(indexPath)
-	if err != nil {
-		return view, nil, fmt.Errorf("read bucket registry: %w", err)
-	}
-	return view, resolveBucketEntries(root, entries), nil
+	entries, err := ReadRealmBucketEntries(root)
+	return view, entries, err
 }
 
 // wikiStaleAction implements `atomic wiki stale [--root=<path>]`: read-only,
 // exit 0 no drift / 1 drift / 2 hard error.
-func wikiStaleAction(args []string, cwd string, out io.Writer) int {
+func (o ActionOptions) wikiStaleAction(args []string, cwd string, out io.Writer) int {
 	fs := flag.NewFlagSet("wiki-stale", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	var root string
-	fs.StringVar(&root, "root", "", "root directory to check (default: cwd)")
+	fs.StringVar(&root, "root", "", "realm root directory (default: containing realm or cwd)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
-	if root == "" {
-		root = cwd
-	}
-
-	absRoot, err := filepath.Abs(root)
+	absRoot, err := o.resolveScaffoldRoot(root, cwd, true)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "atomic wiki stale: resolve root: %v\n", err)
 		return 2
@@ -139,21 +113,16 @@ func wikiStaleAction(args []string, cwd string, out io.Writer) int {
 	return code
 }
 
-// wikiLinkifyAction linkifies every wiki artifact under <root>/wiki/ in place.
-func wikiLinkifyAction(args []string, cwd string) int {
+func (o ActionOptions) wikiLinkifyAction(args []string, cwd string) int {
 	fs := flag.NewFlagSet("wiki-linkify", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	var root string
-	fs.StringVar(&root, "root", "", "realm root directory (default: cwd)")
+	fs.StringVar(&root, "root", "", "realm root directory (default: containing realm or cwd)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
-	if root == "" {
-		root = cwd
-	}
-
-	absRoot, err := filepath.Abs(root)
+	absRoot, err := o.resolveScaffoldRoot(root, cwd, true)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "atomic wiki linkify: resolve root: %v\n", err)
 		return 2
@@ -173,7 +142,7 @@ func (o ActionOptions) wikiInitAction(args []string, cwd string, out io.Writer) 
 	fs.SetOutput(os.Stderr)
 	var scope, root string
 	fs.StringVar(&scope, "scope", "", "scaffold scope: repo or realm")
-	fs.StringVar(&root, "root", "", "root directory (default: cwd)")
+	fs.StringVar(&root, "root", "", "scope root (default: cwd for repo; containing realm or cwd for realm)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -189,34 +158,15 @@ func (o ActionOptions) wikiInitAction(args []string, cwd string, out io.Writer) 
 		return 1
 	}
 
-	var wikiDir string
-	var sharedWiki bool
-	if scope == "realm" {
-		wikiDir = filepath.Join(absRoot, "wiki")
-		sharedWiki, err = checkRealmWiki(wikiDir, o.Buckets)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "atomic wiki init: %v\n", err)
-			return 1
-		}
-	}
-
-	markerOutcome, err := config.EnsureScopeMarker(absRoot, scope)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "atomic wiki init: scope marker: %v\n", err)
-		return 1
-	}
-	if markerOutcome == config.ScopeMarkerConflict {
-		fmt.Fprintf(os.Stderr, "atomic wiki init: %s already declares a different scope — refusing to overwrite it\n", config.RepoConfigPath(absRoot))
-		return 1
-	}
-
 	var created []string
-	switch scope {
-	case "repo":
-		created, err = InitRepoScope(absRoot)
-	case "realm":
-		if !sharedWiki {
-			created, err = InitRealmScope(absRoot)
+	if scope == "realm" {
+		created, err = InitRealmScope(absRoot)
+	} else {
+		created, err = initScopeMarker(absRoot, scope)
+		if err == nil {
+			var steering []string
+			steering, err = InitRepoScope(absRoot)
+			created = append(created, steering...)
 		}
 	}
 	if err != nil {
@@ -224,12 +174,6 @@ func (o ActionOptions) wikiInitAction(args []string, cwd string, out io.Writer) 
 		return 1
 	}
 
-	if markerOutcome == config.ScopeMarkerCreated || markerOutcome == config.ScopeMarkerAdded {
-		fmt.Fprintf(out, "created %s\n", config.RepoConfigPath(absRoot))
-	}
-	if sharedWiki {
-		fmt.Fprintf(out, "using existing shared wiki %s\n", wikiDir)
-	}
 	for _, path := range created {
 		fmt.Fprintf(out, "created %s\n", path)
 	}
@@ -304,7 +248,7 @@ var errUsageRequested = errors.New("usage requested")
 // A help token short-circuits with errUsageRequested. Any other dash-prefixed
 // token is rejected: a bucket name can never begin with "-", so a flag typo
 // must not silently become the name.
-func resolveWikiRoot(args []string, cwd string, implicit ...func(string) (string, error)) (absRoot string, positional []string, err error) {
+func (o ActionOptions) resolveWikiRoot(args []string, cwd string) (absRoot string, positional []string, err error) {
 	var root string
 	i := 0
 	for i < len(args) {
@@ -335,26 +279,14 @@ func resolveWikiRoot(args []string, cwd string, implicit ...func(string) (string
 		positional = append(positional, arg)
 		i++
 	}
-	if root == "" {
-		root = cwd
-		if len(implicit) > 0 {
-			root, err = implicit[0](cwd)
-			if err != nil {
-				return "", nil, err
-			}
-		}
-	}
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		return "", nil, fmt.Errorf("resolve root: %w", err)
-	}
-	return abs, positional, nil
+	absRoot, err = o.resolveScaffoldRoot(root, cwd, true)
+	return absRoot, positional, err
 }
 
 func (o ActionOptions) bucketAddAction(args []string, cwd string, out io.Writer) int {
 	const usage = "Usage: atomic wiki bucket add [--root=<path>] <name>\n"
 
-	absRoot, positional, err := resolveWikiRoot(args, cwd, o.implicitRoot)
+	absRoot, positional, err := o.resolveWikiRoot(args, cwd)
 	if errors.Is(err, errUsageRequested) {
 		fmt.Fprintf(out, usage)
 		return 0
@@ -372,42 +304,67 @@ func (o ActionOptions) bucketAddAction(args []string, cwd string, out io.Writer)
 		return 1
 	}
 	name := positional[0]
+	if err := validateBucketName(name); err != nil {
+		fmt.Fprintf(os.Stderr, "atomic wiki bucket add: %v\n", err)
+		return 1
+	}
 
-	legacy := func() error { return addLegacyBucket(absRoot, name) }
+	local := func() error { return addLocalBucket(absRoot, name) }
 	if o.AddBucket == nil {
-		err = legacy()
+		err = local()
 	} else {
 		err = o.AddBucket(absRoot, name, func(bucketDir string) error {
 			if err := prepareBucketDirectory(bucketDir, name); err != nil {
 				return err
 			}
 			return rebuildAddedBucket(bucketDir)
-		}, legacy)
+		}, local)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "atomic wiki bucket add: %v\n", err)
 		return 1
 	}
+	if info, err := os.Lstat(RealmIndexPath(absRoot)); err == nil && info.Mode().IsRegular() {
+		_, entries, err := o.bucketEntries(absRoot)
+		if err == nil {
+			err = rebuildRealmBucketList(absRoot, entries)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "atomic wiki bucket add: warning: %v\n", err)
+		}
+	}
 	return 0
 }
 
-func addLegacyBucket(absRoot, name string) error {
-	wikiDir := filepath.Join(absRoot, "wiki")
-	indexPath := filepath.Join(wikiDir, "index.md")
-	bucketDir := filepath.Join(absRoot, name)
-
-	// Registration validates the name and rejects a double-register, so it
-	// gates every mutation below.
-	if err := RegisterBucket(wikiDir, name); err != nil {
+func addLocalBucket(absRoot, name string) error {
+	indexPath := RealmIndexPath(absRoot)
+	document, block, start, err := readRealmBucketRegistry(absRoot)
+	if err != nil {
 		return err
+	}
+	var entries []BucketEntry
+	if block != "" && start < 0 {
+		block, entries = usableLegacyBucketRegistry(absRoot, block)
+	} else {
+		entries = parseBucketEntries(block)
+	}
+	for _, e := range entries {
+		if e.Name == name {
+			return fmt.Errorf("bucket: %q is already registered", name)
+		}
+	}
+	bucketDir := filepath.Join(absRoot, name)
+	if isBucketSymlink(bucketDir) {
+		return fmt.Errorf("bucket: refusing symlink %s", bucketDir)
 	}
 
 	if err := prepareBucketDirectory(bucketDir, name); err != nil {
 		return err
 	}
 
-	if err := spliceBucketEntry(indexPath, name, bucketDir); err != nil {
-		return fmt.Errorf("splice block: %w", err)
+	updated := spliceBucketEntry(document, block, start, name, bucketDir)
+	if err := writeFileAtomic(indexPath, []byte(updated)); err != nil {
+		return fmt.Errorf("write bucket registry: %w", err)
 	}
 
 	mode, err := config.ResolveSteeringMode(config.ProjectHome(), absRoot)
@@ -467,7 +424,7 @@ func reportTreeErrors(verb string, errs []error) (hard bool) {
 func (o ActionOptions) bucketListAction(args []string, cwd string, out io.Writer) int {
 	const usage = "Usage: atomic wiki bucket list [--root=<path>]\n"
 
-	absRoot, positional, err := resolveWikiRoot(args, cwd, o.implicitRoot)
+	absRoot, positional, err := o.resolveWikiRoot(args, cwd)
 	if errors.Is(err, errUsageRequested) {
 		fmt.Fprintf(out, usage)
 		return 0
@@ -495,7 +452,7 @@ func (o ActionOptions) bucketListAction(args []string, cwd string, out io.Writer
 func (o ActionOptions) bucketDocAction(args []string, cwd string, out io.Writer) int {
 	const usage = "Usage: atomic wiki bucket doc [--root=<path>] <bucket> <slug>\n"
 
-	absRoot, positional, err := resolveWikiRoot(args, cwd, o.implicitRoot)
+	absRoot, positional, err := o.resolveWikiRoot(args, cwd)
 	if errors.Is(err, errUsageRequested) {
 		fmt.Fprintf(out, usage)
 		return 0
@@ -540,7 +497,7 @@ func (o ActionOptions) bucketDocAction(args []string, cwd string, out io.Writer)
 func (o ActionOptions) bucketSkillAction(args []string, cwd string, out io.Writer) int {
 	const usage = "Usage: atomic wiki bucket skill [--root=<path>] <bucket>\n"
 
-	absRoot, positional, err := resolveWikiRoot(args, cwd, o.implicitRoot)
+	absRoot, positional, err := o.resolveWikiRoot(args, cwd)
 	if errors.Is(err, errUsageRequested) {
 		fmt.Fprintf(out, usage)
 		return 0
@@ -603,7 +560,7 @@ func printBucketIndexCounts(out io.Writer, name string, counts TopicCounts) {
 func (o ActionOptions) bucketIndexAction(args []string, cwd string, out io.Writer) int {
 	const usage = "Usage: atomic wiki bucket index [--root=<path>] [<bucket>]\n"
 
-	absRoot, positional, err := resolveWikiRoot(args, cwd, o.implicitRoot)
+	absRoot, positional, err := o.resolveWikiRoot(args, cwd)
 	if errors.Is(err, errUsageRequested) {
 		fmt.Fprintf(out, usage)
 		return 0
@@ -617,8 +574,7 @@ func (o ActionOptions) bucketIndexAction(args []string, cwd string, out io.Write
 		return 1
 	}
 
-	wikiDir := filepath.Join(absRoot, "wiki")
-	view, entries, err := o.bucketEntries(absRoot)
+	_, entries, err := o.bucketEntries(absRoot)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "atomic wiki bucket index: %v\n", err)
 		return 1
@@ -638,26 +594,23 @@ func (o ActionOptions) bucketIndexAction(args []string, cwd string, out io.Write
 			return 1
 		}
 
-		if !view.Bound {
-			if err := rebuildRealmBucketList(wikiDir, entries); err != nil {
-				fmt.Fprintf(os.Stderr, "atomic wiki bucket index: %v\n", err)
-			}
+		if err := rebuildRealmBucketList(absRoot, entries); err != nil && reportTreeErrors("atomic wiki bucket index", []error{err}) {
+			return 1
 		}
 		return 0
 	}
 
-	results, rebErrs := rebuildBucketTrees(entries, "")
-	if !view.Bound {
-		if err := rebuildRealmBucketList(wikiDir, entries); err != nil {
-			rebErrs = append(rebErrs, err)
-		}
-	}
+	results, rebErrs := rebuildBucketTrees(entries)
+	listErr := rebuildRealmBucketList(absRoot, entries)
 	for _, e := range entries {
 		if res, ok := results[e.Name]; ok {
 			printBucketIndexCounts(out, e.Name, res)
 		}
 	}
 	reportTreeErrors("atomic wiki bucket index", rebErrs)
+	if listErr != nil && reportTreeErrors("atomic wiki bucket index", []error{listErr}) {
+		return 1
+	}
 
 	return 0
 }
@@ -666,7 +619,7 @@ func (o ActionOptions) scanAction(args []string, home string, steering func() ([
 	fs := flag.NewFlagSet("wiki-scan", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	var root string
-	fs.StringVar(&root, "root", "", "root directory to scan (default: cwd)")
+	fs.StringVar(&root, "root", "", "realm root directory (default: containing realm or cwd)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -682,12 +635,7 @@ func (o ActionOptions) scanAction(args []string, home string, steering func() ([
 		return 1
 	}
 
-	opts := Options{
-		Clock:   func() time.Time { return time.Now().UTC() },
-		buckets: view,
-	}
-
-	members, err := Scan(absRoot, opts)
+	members, err := Scan(absRoot, Options{buckets: view})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "atomic wiki scan: %v\n", err)
 		return 1
@@ -700,15 +648,12 @@ func (o ActionOptions) scanAction(args []string, home string, steering func() ([
 		fmt.Fprintf(os.Stderr, "atomic wiki scan: warning: %s already declares a different scope — left unchanged\n", config.RepoConfigPath(absRoot))
 	}
 
-	wikiDir := filepath.Join(absRoot, "wiki")
-
 	paths, err := steering()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "atomic wiki scan: read enrolled targets: %v\n", err)
 		return 1
 	}
-	wikiIndexPath := filepath.Join(wikiDir, "index.md")
-	if err := RegisterAndProject(home, wikiIndexPath, paths); err != nil {
+	if err := RegisterAndProject(home, RealmIndexPath(absRoot), paths); err != nil {
 		fmt.Fprintf(os.Stderr, "atomic wiki scan: %v\n", err)
 		return 1
 	}

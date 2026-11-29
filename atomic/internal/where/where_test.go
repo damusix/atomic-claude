@@ -54,17 +54,13 @@ func mkRealmClaudeMD(t *testing.T, claudeMDPath, wikiIndexPath string) {
 // mkRealmWikiIndex registers memberPaths in a <wiki-scan> block, all indexed.
 func mkRealmWikiIndex(t *testing.T, realmRoot string, memberPaths ...string) string {
 	t.Helper()
-	wikiDir := filepath.Join(realmRoot, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		t.Fatalf("mkdir realm wiki dir: %v", err)
-	}
 	var sb strings.Builder
 	sb.WriteString("<wiki-scan generated=\"2026-01-01\" root=\"" + realmRoot + "\">\n")
 	for _, p := range memberPaths {
 		sb.WriteString(`  <repo path="` + p + `" status="indexed"/>` + "\n")
 	}
 	sb.WriteString("</wiki-scan>\n")
-	indexPath := filepath.Join(wikiDir, "index.md")
+	indexPath := filepath.Join(realmRoot, "index.md")
 	if err := os.WriteFile(indexPath, []byte(sb.String()), 0o644); err != nil {
 		t.Fatalf("write realm wiki index.md: %v", err)
 	}
@@ -443,7 +439,7 @@ func TestResolveRealmScope_MarkerMember(t *testing.T) {
 	}
 }
 
-// A realm marked before its first /refresh-wiki has no wiki/index.md yet and
+// A realm marked before its first scan has no root index yet and
 // must degrade to orphaned rather than erroring.
 func TestResolveRealmScope_MarkerOrphaned_NoWikiIndexYet(t *testing.T) {
 	restore := config.SetStateDirForTest(".claude")
