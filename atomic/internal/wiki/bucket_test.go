@@ -1,6 +1,7 @@
 package wiki
 
 import "testing"
+
 func TestValidateBucketName_UnsafeNamesRejected(t *testing.T) {
 	cases := []string{
 		"",
