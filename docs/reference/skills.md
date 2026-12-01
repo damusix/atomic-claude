@@ -20,7 +20,7 @@ These handle the craft of committing, reviewing, and documenting.
 
 | Skill | Fires when you say... | What it does |
 |-------|----------------------|-------------|
-| `atomic-git-discipline` | Commit messages, PR descriptions, or requests to ship | Uses conventional messages and provides an on-demand reference for commit, push, PR, merge, and squash. |
+| `atomic-git-discipline` | Commit messages, PR descriptions, or requests to ship | Uses conventional messages, requires proof of work on every PR (**Before** and **After** for a fix), and provides an on-demand reference for commit, push, PR, merge, and squash. |
 | `atomic-review` | "review this PR", "code review", "review the diff" | Shared rules for correctness, reuse, readable code and comments, and actionable findings. The reviewer and auditor apply the same severity rules at different scopes. |
 | `atomic-planning` | Planning or testing a proposal | Selects the method that resolves the main uncertainty. Loads evidence, pressure-test, or challenge-swarm guidance only when needed. |
 | `atomic-retro` | `/retro`, "review this session", "check whether our earlier retro changes stuck" | Proposes evidence-backed improvements for approval. Reads past sessions or checks prior decisions only when requested. |

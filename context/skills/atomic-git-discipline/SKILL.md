@@ -96,15 +96,27 @@ A merge-commit merge is the exception that hides this: it keeps every commit on 
 - Hard cap ~120 words / 3 short paragraphs. Over that means investigation notes leaked in.
 - Include only: why the change was necessary, why this approach over the obvious alternative, and any decision a reviewer would otherwise flag as a mistake.
 - Cut anything a reviewer learns by opening the Files tab — which files changed, dependency bumps, tooling swaps, version pins, new exports, added tests, coverage numbers.
-- Evidence that convinced *you* is not reviewer-facing: mutation tests, resolution traces, package listings, install probes, benchmark output. State the decision and its one-line reason. The trail belongs in the project's own docs (`docs/design/`, `docs/spec/`, roadmap, wiki) or nowhere — never both.
+- Evidence that convinced *you* is not reviewer-facing: mutation tests, resolution traces, package listings, install probes, benchmark output. State the decision and its one-line reason. The trail belongs in the project's own docs (`docs/design/`, `docs/spec/`, roadmap, wiki) or nowhere — never both. The result itself is not the trail: it goes in the proof of work below.
 - Local and process detail does not exist for the reader. Branch and worktree names, rebases, squashes, force-pushes, iteration or checkpoint counts, regenerated build outputs, scratchpad paths, "as discussed earlier" — none of it is visible in the repo a reviewer opens, and none of it changes their judgment. They see a diff and a body, not the session that produced them.
 - Every cross-reference must resolve for a stranger. Link it or cut it: `#123`, a full URL, or a repo-relative path that exists on the default branch once merged. A bare mention ("see the design doc", "per the spec", "as the other session found") is a dead end for anyone who wasn't there. A pointer to a local path, a scratchpad file, or an unmerged branch is worse — it reads as actionable and isn't.
 
-**Screenshots, when the change has a rendered surface:**
+**Proof of work, on every PR:**
 
-- A change a reviewer would otherwise have to run to see — a UI, a docs-site page, terminal output — carries a screenshot of the new state; a fix carries a before and after pair. A change with no rendered surface carries none.
-- One line per image, after the prose, referencing the local file with a caption: `![Plans on the realm root](tmp/shots/plans-root.png)`. The caption says what the reader is looking at, not what changed.
-- Use the resolved provider's attachment operation when uploading an image. This skill names the files and writes captions; it never uploads.
+- Every PR shows its result, so a reviewer sees the change working without checking it out. A fix shows before and after, captured from the base branch and from HEAD; new behavior shows after.
+- A change with a rendered surface (a UI, a docs-site page, terminal output) shows it as a screenshot or a video. A screenshot is a quick reference to the result. A video is the UX reference: an interaction, an animation, a flow across steps. Use a video when a still frame cannot show the change.
+- A change with no rendered surface shows the command that exercises it and that command's output, in a code block.
+- Proof goes after the prose and does not count toward the word cap. Each state gets its own label line:
+
+        **Before**
+
+        ![Graph with every node the same color](tmp/shots/graph-before.png)
+
+        **After**
+
+        ![Graph colored by concept type](tmp/shots/graph-after.png)
+
+- Media lines reference the local file. An image caption says what the reader is looking at, not what changed. A video renders as a player with no caption, so its label line carries the context: `![](tmp/shots/checkout-after.mp4)`.
+- Use the resolved provider's attachment operation when uploading an image or video. This skill names the files and writes captions; it never uploads.
 
 **Omit from PR bodies:**
 
@@ -138,6 +150,6 @@ Diff: package converted to ESM — tooling swapped, types added, node baseline r
 
 ## Boundaries
 
-Generate the commit message or PR title and body, including screenshot lines when needed. Do not stage, commit, amend, push, open a PR, or upload screenshots.
+Generate the commit message or PR title and body, including the proof of work every PR carries. Do not stage, commit, amend, push, open a PR, or upload screenshots or videos.
 
 </constraints>
