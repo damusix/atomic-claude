@@ -18,6 +18,13 @@
 
 - Add the 6.10 to 7.0 upgrade guide, including custom state locations, staged repository moves, and recovery limits.
 
+## [7.1.0](https://github.com/damusix/atomic-claude/compare/v7.0.0...v7.1.0) (2026-12-01)
+
+
+### Features
+
+* **git-discipline:** require proof of work on every PR ([513a60b](https://github.com/damusix/atomic-claude/commit/513a60b703195de39bf5b26d555dbfdb4739a3c7))
+
 ## [7.0.0](https://github.com/damusix/atomic-claude/compare/v6.10.0...v7.0.0) (2026-11-18)
 
 
