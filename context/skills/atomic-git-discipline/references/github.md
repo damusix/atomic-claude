@@ -4,6 +4,6 @@ Use after `shipping.md` when GitHub is the target. Check `gh auth status` and us
 
 For an authorized create or update, push the reviewed local SHA to the verified head remote and branch without force. If no matching PR exists, use `gh pr create --base <base> --head <head> --title <title> --body <body>`.
 
-For a rendered change, the message skill specifies screenshot captions. With GitHub CLI 2.99.0 or later and push permission on the base repository, attach images using `--attach '<path>#<caption>'`. If an upload fails after creation, inspect the request and use `gh pr edit <url> --attach '<path>#<caption>'` rather than creating another. If upload is unavailable, omit unhosted image links and report the omission.
+The message skill specifies the proof of work, with captions for any screenshots. With GitHub CLI 2.99.0 or later and push permission on the base repository, attach an image using `--attach '<path>#<caption>'` and a video using `--attach '<path>'`, since a video takes no caption. If an upload fails after creation, inspect the request and use `gh pr edit <url> --attach '<path>#<caption>'` rather than creating another. If upload is unavailable, omit unhosted media links and report the omission.
 
 Read the final PR state and `headRefOid`. For a create or update, verify that `headRefOid` matches the reviewed local SHA before reporting success. Merge only with separate authorization, and inspect the resulting state.
