@@ -88,6 +88,7 @@ Format from the `atomic-git-discipline` skill: Conventional Commits, terse subje
 | `<state-root>/rules/wiki/<domain>.md` | Path-scoped pointer cards from `/refresh-wiki`. Pipeline-owned; never hand-edit. |
 | `<state-root>/atomic.toml` | Committed repo or realm config: `[scan]`, `[code] ignore`, `[comments] max_lines`, `[repl] idle_timeout`, `[realm] repos`, `[steering] claude`. Reference: `docs/reference/atomic-toml.md`. |
 | `docs/design/<topic>.md`, `<task-scratchpad>/SPEC.md` | The design keeps decisions. The disposable spec carries the implementation contract until proof and review are accepted. Never commit it. |
+| `docs/business/<domain>.md` | Business rules and invariants a human stated, one page per wiki domain. Read the domain's page before planning or changing behavior there. A guessed rule goes under `## Assumptions` in the design, never here. |
 | `tmp/` | Scratch. Gitignored. |
 | `~/.atomic/` | Per-user state: config, profile, backups, plus per-project `reports/`, `archive/`. `atomic where --json` prints the paths. Never committed. |
 

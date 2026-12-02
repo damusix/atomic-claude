@@ -43,6 +43,8 @@ Before your first session in a new project, two commands teach Claude what it is
 
 For small tasks, write the spec inline. For larger work, write the durable design in `docs/design/` and derive `SPEC.md` in the task scratchpad. Keep it available through implementation and review; discard it only after the task is accepted. Existing tracked specs stay in place.
 
+Business rules live in `docs/business/<domain>.md`, one page per wiki domain. A rule enters that page only when a human stated it. The design links the rules that apply and records anything the agent assumed under `## Assumptions`, so a reviewer who was absent can tell a stated rule from a guess.
+
 The full spec makes the work and its proof inspectable:
 
 | Section | What it shows |
