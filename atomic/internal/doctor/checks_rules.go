@@ -38,7 +38,7 @@ func checkRules(opts Opts) Result {
 		}
 		if n := len(status.Gaps) + len(status.Unproven); status.Target.Kind != harness.KindClaude && n > 0 {
 			capabilityWarning = true
-			problems = append(problems, fmt.Sprintf("%s: %d unsupported surface(s)", key, n))
+			problems = append(problems, fmt.Sprintf("%s: %d partial or unsupported surface(s)", key, n))
 		}
 		for _, r := range status.Resources {
 			findings = append(findings, fmt.Sprintf("%s %s: %s applied=%s observed=%s tier=%s",

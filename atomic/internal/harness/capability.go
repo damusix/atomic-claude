@@ -248,10 +248,11 @@ func OMPCapabilities() CapabilityMatrix {
 			},
 			RoleStaticScope: {
 				Role:       RoleStaticScope,
-				Status:     StatusUnsupported,
+				Status:     StatusPartial,
 				Native:     "rules/",
-				Limitation: "an alwaysApply rule entered the opening system prompt, but a paths-scoped rule never appeared before or after the intended read; on OMP 18.18.3 a globs rule in the profile rules/ is listed by name, globs, and description and its body is absent from the opening request, and a matched-body load after a read needs a model answer the credential-free probe never reaches",
-				Evidence:   "omp.static-scope-matching; replay target omp-scope; runtimeproof TestOMPNativeKindDelivery (omp 18.18.3)",
+				Limitation: "OMP lists a globs rule by name, globs, and description and keeps its body out of the opening request, so a path-scoped rule reaches the model as a pointer it must choose to load; a credentialed run on OMP 19.4.0 had the model name the listed flat project card (atomic-wiki-cli, cli/**) from its system prompt, but it never loaded the card body or the card's wiki page; listing is the only native observation",
+				Evidence:   "omp.static-scope-matching; replay target omp-scope; runtimeproof TestOMPNativeKindDelivery (omp 18.18.3); credentialed print-mode run on omp 19.4.0, 2026-12-01 (transcript not retained)",
+				Version:    "19.4.0",
 			},
 			RoleCommandDelivery: {
 				Role:       RoleCommandDelivery,

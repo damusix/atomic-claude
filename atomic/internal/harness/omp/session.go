@@ -196,7 +196,7 @@ func BuildSessionDelivery(sources []harness.RuleSource, m harness.CapabilityMatr
 		// per-repository, so the runtime index carries the shipped corpus only.
 		Unproven: []PackageGap{{
 			Surface:  "repository wiki card runtime index",
-			Evidence: "omp.static-scope-matching: a paths-scoped project rule never reached the model; the shared package carries no per-repository card index",
+			Evidence: "the shared package carries no per-repository card index; cards reach OMP instead as flat project rules (.omp/rules/atomic-wiki-<domain>.md), listed by name, globs, and description (static-scoped-rule partial); a credentialed omp 19.4.0 run did not load a card's wiki page unprompted",
 		}, {
 			Surface:  "pre-operation matched-body delivery",
 			Evidence: "omp.context-return-absence; replay target omp-scope (absence)",
