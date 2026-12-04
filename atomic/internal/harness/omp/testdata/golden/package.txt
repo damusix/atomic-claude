@@ -6,7 +6,7 @@ skills/atomic-example/SKILL.md c234c63418811d827b0a3707657cea3112f8f5aa82fecaf4b
 gap skill-metadata unsupported
 gap skill-references unsupported
 gap skill-disablement unsupported
-gap static-scoped-rule unsupported
+gap static-scoped-rule partial
 gap context-return unsupported
 unproven package install, registration, and lifecycle
 unproven package command and skill discovery

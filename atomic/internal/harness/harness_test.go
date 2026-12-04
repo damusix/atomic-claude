@@ -184,7 +184,7 @@ func TestCapabilityMatrixReflectsProbedRows(t *testing.T) {
 	if omp.Root.DefaultDir != ".omp/agent" {
 		t.Errorf("omp root = %+v", omp.Root)
 	}
-	assertCapability(t, omp, RoleStaticScope, StatusUnsupported, "rules/")
+	assertCapability(t, omp, RoleStaticScope, StatusPartial, "rules/")
 	assertCapability(t, omp, RoleSessionBaseline, StatusSupported, "before_agent_start")
 	assertCapability(t, omp, RolePreOperationTargets, StatusSupported, "tool_call")
 	assertCapability(t, omp, RoleContextReturn, StatusUnsupported, "")
