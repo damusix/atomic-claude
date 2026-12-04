@@ -23,7 +23,7 @@ const SkeletonPath = "extensions/atomic.ts"
 
 // portableCommandKeys are the command frontmatter keys the package carries. Any
 // other key is reported unsupported rather than copied with an implied native claim.
-var portableCommandKeys = map[string]bool{"description": true}
+var portableCommandKeys = map[string]bool{"description": true, "argument-hint": true}
 
 // unparsedFrontmatter marks authored frontmatter that is not valid YAML; the
 // file ships as authored rather than being silently rewritten.

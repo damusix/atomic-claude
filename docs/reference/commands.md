@@ -57,6 +57,7 @@ Ask to commit, push, open a PR, squash, or merge. `atomic-git-discipline` suppli
 | Command | What it does |
 |---------|-------------|
 | `/atomic-help` | Recommends one next action or asks a clarifying question. Use `/atomic-help tour` for a walkthrough. |
+| `/with-subagents [model] [instructions]` | Delegate a request to subagents. Example: `/with-subagents task agents, review the open worktrees`. |
 | `/report-issue` | File a bug, enhancement, or question in the resolved issue tracker or local ledger. |
 | `/report-issue-with-atomic` | Open a GitHub issue against the atomic-claude repo itself. |
 
