@@ -93,9 +93,10 @@ func TestProjectClaudeRules_ShippedCorpusByteForByte(t *testing.T) {
 	}
 
 	wantPath := map[string]string{
-		"shipped:rules/python/style.md":        "rules/atomic/python/style.md",
-		"shipped:rules/specs/spec-currency.md": "rules/atomic/specs/spec-currency.md",
-		"shipped:rules/typescript/style.md":    "rules/atomic/typescript/style.md",
+		"shipped:rules/business/stated-rules.md": "rules/atomic/business/stated-rules.md",
+		"shipped:rules/python/style.md":          "rules/atomic/python/style.md",
+		"shipped:rules/specs/spec-currency.md":   "rules/atomic/specs/spec-currency.md",
+		"shipped:rules/typescript/style.md":      "rules/atomic/typescript/style.md",
 	}
 	byID := map[string]RuleSource{}
 	for _, s := range sources {

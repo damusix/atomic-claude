@@ -49,7 +49,7 @@ Map:
 Consult the map before changing behavior here. Behavior changes stale the pages above. Renames or removals stale mentions beyond them: grep the old name across docs/ before shipping.
 ```
 
-Use the router's description verbatim. After `Map`, add nonempty categories in order: `Contracts` (`docs/spec/`), `References`, `Guides`, `Research`, `Designs`, `Related` (other linked docs). Use linked docs from the domain and applicable designs. Deduplicate and sort within categories. Use one nested line per path, at most twelve links including the map, and omit the weakest links first. Other than the header, description, categories, and fixed closing line, add no prose.
+Use the router's description verbatim. After `Map`, add nonempty categories in order: `Business` (`docs/business/`), `Contracts` (`docs/spec/`), `References`, `Guides`, `Research`, `Designs`, `Related` (other linked docs). Use linked docs from the domain, applicable designs, and `docs/business/<domain>.md` when it exists. Deduplicate and sort within categories. Use one nested line per path, at most twelve links including the map, and omit the weakest links first. Other than the header, description, categories, and fixed closing line, add no prose.
 
 ## Wire the router
 

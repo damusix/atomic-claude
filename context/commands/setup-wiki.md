@@ -16,7 +16,7 @@ Print each item's status and classify setup as fresh (no conventions or only an 
 |---|---|
 | `.gitignore`, `tmp/`, state and worktree ignores from `atomic where --json` | Run `atomic repo init` for missing state or ignore rules. Preserve existing rules. |
 | Root steering file | Draft it using the survey and the active mode in `atomic-wiki/references/repo-output.md`. |
-| `docs/`, `docs/design/` | Create the missing design directory with `.gitkeep`. New specs live in task scratchpads. |
+| `docs/`, `docs/design/`, `docs/business/` | Create each missing directory with `.gitkeep`. Designs keep decisions; business pages keep rules a human stated. New specs live in task scratchpads. |
 | Root `README.md` | Offer a stub: repo name, one-line purpose placeholder, Install, Usage, License. |
 | Session hooks | In Claude Code, inspect the project `SessionStart` entries for `atomic hooks session-start`; propose `atomic hooks install --scope project` for a missing or legacy entry. For OMP or Codex, use the harness setup reported by `atomic doctor`. |
 | `docs/wiki/index.md` | Suggest `/refresh-wiki`; do not invoke it. |

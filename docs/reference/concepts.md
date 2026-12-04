@@ -197,7 +197,8 @@ flowchart TD
 |-------|-----|
 | `/gather-evidence` | Chase a hunch ("does this library support that") against primary sources and return a verdict before a session is designed around it |
 | `/pressure-test` | Attack a design's assumptions to find the weak ones before they reach a spec |
-| design doc, `docs/design/` | The thinking space: concepts, rules, approaches weighed, the why. Trivial tasks skip it |
+| design doc, `docs/design/` | The thinking space: concepts, approaches weighed, assumptions, the why. Trivial tasks skip it |
+| business page, `docs/business/<domain>.md` | Rules and invariants a human stated. The design links to them; an agent never adds a rule it inferred |
 | spec, scratchpad `SPEC.md` | The disposable contract subagents build from: checkpoints, success criteria, and proof. An inline spec stays in the conversation. |
 
 Keep a full spec through implementation and review, then discard it after acceptance. Record lasting decisions in the design. Existing tracked specs remain in place and their bodies describe the current contract; a dated change log records changes and why they were made.
