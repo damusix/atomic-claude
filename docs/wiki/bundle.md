@@ -70,7 +70,7 @@ Inclusion is decided by pure predicates in [`atomic/internal/bundlespec/bundlesp
 | rule | `context/rules/**/*.md`, recursive (`MatchesRule`) |
 | steering (manifest kind `claude-md`) | [`context/AGENTS.md`](../../context/AGENTS.md), exact name (`bundlespec.GlobalSteering.Source`, `IsGlobalSteeringSource`); installs as [`CLAUDE.md`](../../CLAUDE.md) |
 
-The shipped rules today are [`context/rules/python/style.md`](../../context/rules/python/style.md), [`context/rules/typescript/style.md`](../../context/rules/typescript/style.md), and [`context/rules/specs/spec-currency.md`](../../context/rules/specs/spec-currency.md).
+The shipped rules today are [`context/rules/python/style.md`](../../context/rules/python/style.md), [`context/rules/typescript/style.md`](../../context/rules/typescript/style.md), [`context/rules/specs/spec-currency.md`](../../context/rules/specs/spec-currency.md), and [`context/rules/business/stated-rules.md`](../../context/rules/business/stated-rules.md).
 
 `context/_partials/*.md` is never a bundle target. `templaterender.LoadPartials` reads it as a pool of `{{ define }}` blocks, and `artifacts.Load` never walks it as an artifact source.
 

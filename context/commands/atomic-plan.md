@@ -2,7 +2,7 @@
 description: Write a durable design and a disposable implementation spec, or an inline spec for trivial work. Review full specs independently.
 ---
 
-Plan only. Keep decisions in `docs/design/<topic>.md`. For a full plan, create the task scratchpad before drafting and use its `SPEC.md` for the implementation contract. Never commit that file. Use a short kebab-case topic without a date.
+Plan only. Keep decisions in `docs/design/<topic>.md` and business rules a human stated in `docs/business/<domain>.md`. For a full plan, create the task scratchpad before drafting and use its `SPEC.md` for the implementation contract. Never commit that file. Use a short kebab-case topic without a date.
 
 ## Choose the route
 
@@ -21,7 +21,7 @@ Use the trivial route only when all its signals are clear. Ask only about unreso
 1. Identify the main uncertainty. Load `atomic-planning` and recommend one method when it would improve the plan. Run a challenge only if the user chooses it or `/autopilot` invokes the automated route. Keep decisions that require human authority with the user.
 2. For unfamiliar code, dispatch a read-only scout on an inexpensive model. Ask for a `file:line` map. Skip scouting when the current session already maps the area.
 3. Ask whether any new code is needed. Check existing code, the standard library, native features, and installed dependencies. Compare 3–5 approaches by cost and risk. Recommend one and cite the evidence. You may consult `atomic-strategist` for a hard tradeoff or impact across two or more subsystems.
-4. Write the design with `atomic template design-doc`. Show the observable end result, business rules, and design shapes. Use real syntax only for consumer examples; use diagrams, tables, or short language-neutral pseudocode for logic. For a visual decision, show 2–4 labeled variants per dimension in a standalone HTML file and record the user's choices.
+4. Write the design with `atomic template design-doc`. Show the observable end result and design shapes. Read `docs/business/<domain>.md` for each affected domain and link the rules that apply. Add a rule to that page only when a human stated it, following `rules/business/stated-rules.md`; record any rule you had to guess under `## Assumptions`. Use real syntax only for consumer examples; use diagrams, tables, or short language-neutral pseudocode for logic. For a visual decision, show 2–4 labeled variants per dimension in a standalone HTML file and record the user's choices.
 
 ## Write the spec
 

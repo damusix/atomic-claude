@@ -36,7 +36,19 @@ Fill every placeholder and remove the guidance comments. Keep the section order.
 ## Business rules
 
 
-- <What is allowed, required, or rejected? Include relevant permissions, invariants, and boundary cases.>
+- <Link each rule in `docs/business/<domain>.md` that governs this change, and say how the design satisfies it. Write “None” if no rule applies.>
+
+<!-- Rules live in docs/business/, where each line is something a human stated.
+     Add a rule there only when the human stated it; do not restate it here. -->
+
+
+## Assumptions
+
+
+- <What did you take as true without a human confirming it? Name the source, such as what the ticket implies or what the code does, and what changes if it is wrong. Write “None” if nothing was assumed.>
+
+<!-- A guessed business rule belongs here, never in docs/business/. Write this
+     section for a reviewer who was not present when the design was made. -->
 
 
 ## Design
