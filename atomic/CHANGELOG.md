@@ -3,8 +3,13 @@
 ## Unreleased
 
 
+### Features
+
+- Share selected realm files, folders, and team guidance through Git. Review and approve what to publish or link. Private instructions, unselected files, and local harness settings stay local.
+
 ### Bug Fixes
 
+- Let OMP sessions join and use `atomic bus` without passing `--session`.
 - Back up edited managed artifacts before updates and retire removed artifacts without leaving obsolete commands installed.
 - Recover transactions whose first staging operation fails.
 - Preserve canonical wiki cards when an OMP card changes from a symlink to a copy.

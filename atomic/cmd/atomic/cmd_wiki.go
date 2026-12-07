@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/damusix/atomic-claude/atomic/internal/config"
 	"github.com/damusix/atomic-claude/atomic/internal/harness"
@@ -11,12 +12,14 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/harness/codex"
 	"github.com/damusix/atomic-claude/atomic/internal/harness/omp"
 	"github.com/damusix/atomic-claude/atomic/internal/installstate"
+	"github.com/damusix/atomic-claude/atomic/internal/realmshare"
 	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 	"github.com/spf13/cobra"
 )
 
 func buildWikiCmd() *cobra.Command {
 	dispatch := func(args []string) { runWiki(args) }
+	const realmRootHelp = "realm root directory (default: containing realm or cwd)"
 	parent := &cobra.Command{
 		Use:   "wiki",
 		Short: "Wiki management (scan|stale|linkify|bucket|init)",
@@ -39,18 +42,18 @@ func buildWikiCmd() *cobra.Command {
 		}
 		parent.AddCommand(c)
 	}
-	addSub("scan", "Scaffold wiki/, scan repos, mark realm scope, register in ~/.atomic/wikis.md", "", func(c *cobra.Command) {
-		c.Flags().String("root", "", "root directory to scan (default: cwd)")
+	addSub("scan", "Update the realm's root index.md, mark realm scope, and register the index", "", func(c *cobra.Command) {
+		c.Flags().String("root", "", realmRootHelp)
 	})
 	addSub("stale", "Report membership drift: exit 0 none, 1 drift, 2 error (DRIFT lines on stdout)", "", func(c *cobra.Command) {
-		c.Flags().String("root", "", "root directory to check (default: cwd)")
+		c.Flags().String("root", "", realmRootHelp)
 	})
-	addSub("linkify", "Linkify path tokens in wiki artifacts in-place", "", func(c *cobra.Command) {
-		c.Flags().String("root", "", "realm root directory (default: cwd)")
+	addSub("linkify", "Linkify paths in the realm index and existing local legacy wiki pages", "", func(c *cobra.Command) {
+		c.Flags().String("root", "", realmRootHelp)
 	})
-	addSub("init", "Write the steering loader pair and the scope marker for --scope repo|realm (idempotent)", "", func(c *cobra.Command) {
-		c.Flags().String("scope", "", "scaffold scope: repo or realm (required)")
-		c.Flags().String("root", "", "root directory (default: cwd)")
+	addSub("init", "Mark scope; repo scope also sets up docs/wiki steering", "", func(c *cobra.Command) {
+		c.Flags().String("scope", "", "scope to mark: repo or realm (required)")
+		c.Flags().String("root", "", "scope root (default: cwd for repo; containing realm or cwd for realm)")
 	})
 
 	// The bucket intermediate routes through dispatch too, so the no-args
@@ -75,7 +78,7 @@ func buildWikiCmd() *cobra.Command {
 				return nil
 			},
 		}
-		c.Flags().String("root", "", "realm root directory (default: cwd)")
+		c.Flags().String("root", "", realmRootHelp)
 		if flagFn != nil {
 			flagFn(c)
 		}
@@ -85,7 +88,7 @@ func buildWikiCmd() *cobra.Command {
 	addBucketSub("list", "List registered buckets as name<TAB>path", "", nil)
 	addBucketSub("doc", "Scaffold <bucket>/<slug>/index.md and its 01_raw/ stage, then rebuild the bucket's indexes", "<bucket> <slug>", nil)
 	addBucketSub("skill", "Scaffold the realm per-bucket SKILL.md for <bucket> (no-op if present)", "<bucket>", nil)
-	addBucketSub("index", "Rebuild the <bucket-docs> region in every directory of one bucket (or all when omitted) plus the realm bucket list", "[<bucket>]", nil)
+	addBucketSub("index", "Rebuild one or all bucket indexes and refresh the realm's bucket list", "[<bucket>]", nil)
 	parent.AddCommand(bucketParent)
 
 	return parent
@@ -104,7 +107,60 @@ func runWiki(args []string) {
 	}
 
 	steering := func() ([]string, error) { return wikiSteeringPaths(home) }
-	os.Exit(wiki.WikiAction(args, home, steering, cwd, os.Stdout))
+	claudeMDPath := filepath.Join(home, ".claude", "CLAUDE.md")
+	options := wiki.ActionOptions{
+		ResolveRealmScaffoldRoot: func(root string, explicit bool) (string, error) {
+			return resolveRealmScaffoldRoot(root, explicit, claudeMDPath)
+		},
+		Buckets:   realmshare.WikiBuckets,
+		AddBucket: realmshare.AddWikiBucket,
+	}
+	os.Exit(wiki.WikiAction(args, home, steering, cwd, os.Stdout, options))
+}
+
+func resolveRealmScaffoldRoot(root string, explicit bool, claudeMDPath string) (string, error) {
+	for dir := root; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		info, err := os.Lstat(dir)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if runtime.GOOS == "darwin" && (dir == "/var" || dir == "/tmp") {
+			target, err := os.Readlink(dir)
+			if err != nil {
+				return "", err
+			}
+			if target == "private"+dir || target == "/private"+dir {
+				continue
+			}
+		}
+		realmRoot, _, err := localRealmFromLink(root, claudeMDPath)
+		if err != nil {
+			return "", err
+		}
+		if realmRoot != "" {
+			if !explicit {
+				return realmRoot, nil
+			}
+			return "", fmt.Errorf("%q is inside a shared content symlink; use --root %q", root, realmRoot)
+		}
+		return "", fmt.Errorf("%q is inside a symlink not owned by the local realm; specify the realm with --root", root)
+	}
+	if !explicit {
+		location, found, err := wiki.FindRealm(root, claudeMDPath)
+		if err != nil {
+			return "", err
+		}
+		if found {
+			return location.Root, nil
+		}
+	}
+	return root, nil
 }
 
 // wikiSteeringPaths lists each enrolled target's global steering. With no

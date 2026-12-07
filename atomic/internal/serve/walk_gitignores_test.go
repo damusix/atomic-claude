@@ -119,7 +119,7 @@ func TestWalkMarkdown_ExcludesWorktreeCopies(t *testing.T) {
 		t.Fatalf("worktree checkout missing its copy of the doc: %v", err)
 	}
 
-	got := walkMarkdownFilesRecursive(root)
+	got := loadDocumentScope(root).navMarkdownFiles(".", true)
 	for _, p := range got {
 		if strings.Contains(p, "worktrees/") {
 			t.Errorf("walk returned %q; a worktree copy duplicates a doc already served from the main checkout", p)

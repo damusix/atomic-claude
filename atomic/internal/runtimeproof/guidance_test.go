@@ -342,15 +342,14 @@ func TestClaudeGuidanceWorktreeWrites(t *testing.T) {
 	}
 }
 
-// A realm root is not a Git repository, while its nested wiki becomes one; both
-// still get loader pairs without disturbing the existing scaffold.
+// Realm setup leaves authored guidance alone. The Claude adapter can project
+// the realm root as a single scope without making a nested wiki.
 func TestClaudeGuidanceNonGitRealm(t *testing.T) {
 	realm := filepath.Join(t.TempDir(), "realm")
 	if err := os.MkdirAll(realm, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// The fixture's existing scaffold and shared guidance prove the migration
-	// splices around them instead of overwriting.
+	// Keep the fixture's authored guidance through both setup and projection.
 	if err := materialize(realm, filepath.Join("testdata", "guidance", "realm")); err != nil {
 		t.Fatal(err)
 	}
@@ -359,57 +358,39 @@ func TestClaudeGuidanceNonGitRealm(t *testing.T) {
 		t.Fatalf("realm scan: %v", err)
 	}
 	if _, err := wiki.InitRealmScope(realm); err != nil {
-		t.Fatalf("realm scaffold: %v", err)
+		t.Fatalf("realm scope: %v", err)
 	}
-	wikiDir := filepath.Join(realm, "wiki")
-	guidanceGit(t, wikiDir, "init", "-q", "-b", "main")
 
 	home := filepath.Join(t.TempDir(), "atomic-home")
 	nativeRoot := filepath.Join(home, ".claude")
-	for _, scope := range []claude.Scope{
-		{Dir: realm, Guidance: []byte("## Realm capture\n")},
-		{Dir: wikiDir, Guidance: []byte(guidanceWikiScope)},
-	} {
-		if _, err := claude.MigrateScope(claude.ScopeRequest{
-			Home:        home,
-			NativeRoot:  nativeRoot,
-			Target:      "claude:" + nativeRoot,
-			OperationID: "cp6a-realm",
-			Scope:       scope,
-		}); err != nil {
-			t.Fatalf("realm scope %s: %v", scope.Dir, err)
-		}
+	if _, err := claude.MigrateScope(claude.ScopeRequest{
+		Home:        home,
+		NativeRoot:  nativeRoot,
+		Target:      "claude:" + nativeRoot,
+		OperationID: "cp6a-realm",
+		Scope:       claude.Scope{Dir: realm, Guidance: []byte("## Realm capture\n")},
+	}); err != nil {
+		t.Fatalf("realm scope %s: %v", realm, err)
 	}
 
 	if _, err := os.Stat(filepath.Join(realm, ".git")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("realm initialization created a Git repository at the realm root: %v", err)
 	}
-	for _, dir := range []string{realm, wikiDir} {
-		for _, name := range []string{"CLAUDE.md", "AGENTS.md"} {
-			path := filepath.Join(dir, name)
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("realm pair %s: %v", path, err)
-			}
-			if !managedfile.HasBlock(data) {
-				t.Errorf("%s carries no Atomic block", path)
-			}
+	for _, name := range []string{"CLAUDE.md", "AGENTS.md"} {
+		path := filepath.Join(realm, name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("realm pair %s: %v", path, err)
+		}
+		if !managedfile.HasBlock(data) {
+			t.Errorf("%s carries no Atomic block", path)
 		}
 	}
 	if got := readFileString(t, filepath.Join(realm, "AGENTS.md")); !strings.HasPrefix(got, realmAgentsBefore) {
 		t.Errorf("the realm migration rewrote the realm root's shared guidance:\n%s", got)
 	}
-	// The realm wiki pair keeps its pre-existing relative import in the shared
-	// AGENTS.md the loader imports, so cd'ing into wiki/ still auto-loads index.md.
-	if data, err := os.ReadFile(filepath.Join(wikiDir, "AGENTS.md")); err != nil {
-		t.Fatal(err)
-	} else if !strings.Contains(string(data), "@index.md") {
-		t.Errorf("the wiki steering dropped its pre-existing relative import: %q", data)
-	}
-	if data, err := os.ReadFile(filepath.Join(wikiDir, "CLAUDE.md")); err != nil {
-		t.Fatal(err)
-	} else if !strings.Contains(string(data), "@AGENTS.md") {
-		t.Errorf("the wiki loader does not import the adjacent AGENTS.md: %q", data)
+	if _, err := os.Lstat(filepath.Join(realm, "wiki")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("realm setup created a nested wiki: %v", err)
 	}
 }
 

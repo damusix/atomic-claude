@@ -1,6 +1,7 @@
 package doctor_test
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,9 +30,9 @@ func writeRefsFile(t *testing.T, path, content string) {
 func TestDoctorRefs_OnlyChecksExistingRepoWiki(t *testing.T) {
 	root := t.TempDir()
 	writeRefsFile(t, filepath.Join(root, ".atomic", "atomic.toml"), "scope = \"realm\"\n")
-	writeRefsFile(t, filepath.Join(root, "wiki", "index.md"), "# Realm wiki\n")
+	writeRefsFile(t, filepath.Join(root, "index.md"), "# Realm index\n")
 
-	check := func(dir string, want doctor.Severity) {
+	check := func(dir string, want doctor.Severity) []doctor.Result {
 		t.Helper()
 		results, err := doctor.Run(doctor.Opts{RepoRoot: dir, Only: []int{4}})
 		if err != nil {
@@ -40,9 +41,17 @@ func TestDoctorRefs_OnlyChecksExistingRepoWiki(t *testing.T) {
 		if len(results) != 1 || results[0].Severity != want {
 			t.Fatalf("refs in %s = %+v; want %s", dir, results, want)
 		}
+		return results
 	}
 
-	check(root, doctor.SKIP)
+	results := check(root, doctor.SKIP)
+	summary := doctor.Repair(results, doctor.Opts{RepoRoot: root}, nil, io.Discard)
+	if summary.Applied != 0 {
+		t.Fatalf("realm refs unexpectedly repaired: %+v", summary)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "wiki")); !os.IsNotExist(err) {
+		t.Fatalf("realm refs repair created a wiki directory: %v", err)
+	}
 	badIndex := filepath.Join(root, "docs", "wiki", "index.md")
 	if err := os.MkdirAll(badIndex, 0o755); err != nil {
 		t.Fatal(err)
@@ -213,24 +222,24 @@ func TestCheckRefs_OldSignalsRef_Fail(t *testing.T) {
 	}
 }
 
-// Read from the shipped command so the test cannot drift from a copy.
+// Read from the shared output contract so the test cannot drift from the snippet.
 func setupWikiWiringSnippet(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "context", "commands", "setup-wiki.md"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "context", "skills", "atomic-wiki", "references", "repo-output.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, after, ok := strings.Cut(string(raw), "**Project steering file missing `@-ref`**")
+	_, after, ok := strings.Cut(string(raw), "### Loader-mode ref wiring")
 	if !ok {
-		t.Fatal("setup-wiki.md lost its ref-wiring step")
+		t.Fatal("repo-output.md lost its loader-mode ref-wiring step")
 	}
 	_, after, ok = strings.Cut(after, "```bash\n")
 	if !ok {
-		t.Fatal("setup-wiki.md ref-wiring step has no bash block")
+		t.Fatal("repo-output.md ref-wiring step has no bash block")
 	}
 	snippet, _, ok := strings.Cut(after, "\n```\n")
 	if !ok {
-		t.Fatal("setup-wiki.md ref-wiring bash block is unterminated")
+		t.Fatal("repo-output.md ref-wiring bash block is unterminated")
 	}
 	return snippet
 }

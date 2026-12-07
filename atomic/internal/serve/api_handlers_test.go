@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/damusix/atomic-claude/atomic/internal/serve"
+	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 )
 
 func TestAPIPage_File(t *testing.T) {
@@ -375,7 +376,7 @@ func TestAPINav_RealmScope_StaleBadge(t *testing.T) {
 	handler := serve.NewAPINavHandler(serve.NavOptions{
 		RealmRoot:     root,
 		IsRealmScope:  true,
-		WikiIndexPath: filepath.Join(root, "wiki", "index.md"),
+		WikiIndexPath: wiki.RealmIndexPath(root),
 		StalenessFn: func(_, _ string) map[string]bool {
 			return map[string]bool{"alpha": true}
 		},

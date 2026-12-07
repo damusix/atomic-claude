@@ -72,6 +72,12 @@ const (
 	// RoleWikiCardDelivery is the surface that puts a repository wiki card in
 	// front of the model for the files it is about to edit.
 	RoleWikiCardDelivery Role = "wiki-card-delivery"
+	// RoleRealmSkill is native discovery and selection of a realm-root skill.
+	RoleRealmSkill Role = "realm-skill"
+	// RoleRealmCommand is native expansion of a realm-root slash workflow.
+	RoleRealmCommand Role = "realm-command"
+	// RoleRealmAgent is native selection of a realm-root agent.
+	RoleRealmAgent Role = "realm-agent"
 )
 
 // Capability is one capability row. Evidence holds the claim IDs and replay
@@ -152,6 +158,30 @@ func ClaudeCapabilities() CapabilityMatrix {
 			Evidence:   "claude.native-global-root; replay target claude-primary",
 		},
 		rows: map[Role]Capability{
+			RoleRealmSkill: {
+				Role:       RoleRealmSkill,
+				Status:     StatusSupported,
+				Native:     ".claude/skills/<name>",
+				Limitation: "the named slash skill supplied its body in a fresh realm-root launch; not across a member Git boundary",
+				Evidence:   "runtimeproof TestClaudeRealmArtifactsReviewedLink/skill",
+				Version:    "2.1.328",
+			},
+			RoleRealmCommand: {
+				Role:       RoleRealmCommand,
+				Status:     StatusSupported,
+				Native:     ".claude/commands/<name>.md",
+				Limitation: "the named slash workflow supplied its body in a fresh realm-root launch; not across a member Git boundary",
+				Evidence:   "runtimeproof TestClaudeRealmArtifactsReviewedLink/command",
+				Version:    "2.1.328",
+			},
+			RoleRealmAgent: {
+				Role:       RoleRealmAgent,
+				Status:     StatusSupported,
+				Native:     ".claude/agents/<name>.md",
+				Limitation: "verified for named primary selection with --agent, not child delegation or across a member Git boundary",
+				Evidence:   "runtimeproof TestClaudeRealmArtifactsReviewedLink/agent",
+				Version:    "2.1.328",
+			},
 			RoleStaticScope: {
 				Role:       RoleStaticScope,
 				Status:     StatusPartial,
@@ -200,12 +230,29 @@ func OMPCapabilities() CapabilityMatrix {
 			Evidence:   "omp.native-global-root; replay target omp-config-path",
 		},
 		rows: map[Role]Capability{
+			RoleRealmSkill: {
+				Role:       RoleRealmSkill,
+				Status:     StatusPartial,
+				Native:     ".agents/skills/<name>",
+				Limitation: "a fresh realm-root launch listed the skill with Read available, but the explicit /skill: prompt remained literal",
+				Evidence:   "runtimeproof TestOMPRealmArtifactCandidates",
+				Version:    "18.22.2",
+			},
+			RoleRealmCommand: {
+				Role:       RoleRealmCommand,
+				Status:     StatusSupported,
+				Native:     ".agents/commands/<name>.md",
+				Limitation: "a fresh realm-root print-mode slash workflow supplied its body and arguments; not across a member Git boundary",
+				Evidence:   "runtimeproof TestOMPRealmArtifactCandidates",
+				Version:    "18.22.2",
+			},
 			RoleStaticScope: {
 				Role:       RoleStaticScope,
-				Status:     StatusUnsupported,
+				Status:     StatusPartial,
 				Native:     "rules/",
-				Limitation: "an alwaysApply rule entered the opening system prompt, but a paths-scoped rule never appeared before or after the intended read; on OMP 18.18.3 a globs rule in the profile rules/ is listed by name, globs, and description and its body is absent from the opening request, and a matched-body load after a read needs a model answer the credential-free probe never reaches",
-				Evidence:   "omp.static-scope-matching; replay target omp-scope; runtimeproof TestOMPNativeKindDelivery (omp 18.18.3)",
+				Limitation: "OMP lists a globs rule by name, globs, and description and keeps its body out of the opening request, so a path-scoped rule reaches the model as a pointer it must choose to load; a credentialed run on OMP 19.4.0 had the model name the listed flat project card (atomic-wiki-cli, cli/**) from its system prompt, but it never loaded the card body or the card's wiki page; listing is the only native observation",
+				Evidence:   "omp.static-scope-matching; replay target omp-scope; runtimeproof TestOMPNativeKindDelivery (omp 18.18.3); credentialed print-mode run on omp 19.4.0, 2026-12-01 (transcript not retained)",
+				Version:    "19.4.0",
 			},
 			RoleCommandDelivery: {
 				Role:       RoleCommandDelivery,
@@ -295,6 +342,14 @@ func CodexCapabilities() CapabilityMatrix {
 			Evidence: "codex.registration; replay target codex-registration",
 		},
 		rows: map[Role]Capability{
+			RoleRealmSkill: {
+				Role:       RoleRealmSkill,
+				Status:     StatusSupported,
+				Native:     ".agents/skills/<name>",
+				Limitation: "app-server listed the skill and explicit selection supplied its body at the realm root; not across a member Git boundary",
+				Evidence:   "runtimeproof TestCodexRealmArtifactSkillReviewedLink",
+				Version:    "0.147.0",
+			},
 			RoleStaticScope: {
 				Role:       RoleStaticScope,
 				Status:     StatusUnsupported,

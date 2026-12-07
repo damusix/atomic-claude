@@ -92,8 +92,7 @@ export function Page() {
   const params = useParams();
   const relpath = params["*"] ?? "";
   // The "/" index route carries no relpath — /api/page/ with an empty relpath
-  // resolves the scope's landing server-side (realm → wiki/index.md, repo →
-  // README.md) and returns the resolved relpath in the response.
+  // resolves the landing server-side and returns its relative path.
   const navigate = useNavigate();
   const { get } = useApi();
   const { data, loading, failure, refetch } = get<PageResponse | PageDirResponse>(`/page/${relpath}`);

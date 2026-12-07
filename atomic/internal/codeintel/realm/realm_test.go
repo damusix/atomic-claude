@@ -322,21 +322,22 @@ func TestResolve_RealmRootDerivation(t *testing.T) {
 	root := t.TempDir()
 	claudeMD := filepath.Join(root, "CLAUDE.md")
 
-	wikiIndexPath := filepath.Join(root, "wiki", "index.md")
-	derivedRoot := filepath.Dir(filepath.Dir(wikiIndexPath))
-	if derivedRoot != root {
-		t.Fatalf("derivation check: expected %q, got %q", root, derivedRoot)
+	member := filepath.Join(root, "repos", "myrepo")
+	writeFile(t, filepath.Join(root, ".atomic", "code.toml"), "[[member]]\nkey = \"myrepo\"\npath = \"repos/myrepo\"\n")
+	if err := os.MkdirAll(member, 0o755); err != nil {
+		t.Fatal(err)
 	}
 
-	members := []realm.MemberEntry{{Key: "myrepo", Path: "repos/myrepo"}}
-	makeRealm(t, root, claudeMD, members)
-
+	buildClaudeMD(t, claudeMD, []string{filepath.Join(root, "index.md")})
 	res, err := realm.Resolve(root, claudeMD)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err != nil || res.Scope != realm.ScopeRealmAll || res.RealmRoot != root {
+		t.Fatalf("canonical registry: Resolve = %+v, %v; want realm root %s", res, err, root)
 	}
-	if res.RealmRoot != root {
-		t.Errorf("expected RealmRoot=%q, got %q", root, res.RealmRoot)
+
+	writeFile(t, filepath.Join(root, ".atomic", "atomic.toml"), "scope = \"realm\"\n")
+	res, err = realm.Resolve(member, filepath.Join(root, "absent.md"))
+	if err != nil || res.Scope != realm.ScopeRealmMember || res.RealmRoot != root || len(res.Members) != 1 {
+		t.Fatalf("marker only: Resolve = %+v, %v; want member of %s", res, err, root)
 	}
 }
 

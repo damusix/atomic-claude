@@ -69,8 +69,7 @@ func TestConvergeSteeringModeConvertsRootAndWikiPairs(t *testing.T) {
 	}
 }
 
-// A realm converts the same way: its wiki pair and the realm-root pair.
-func TestConvergeSteeringModeConvertsRealmPairs(t *testing.T) {
+func TestConvergeSteeringModeConvertsOnlyRealmRootPair(t *testing.T) {
 	root, home := t.TempDir(), t.TempDir()
 	writeSteeringTestFile(t, config.RepoConfigPath(root), "scope = \"realm\"\n\n[steering]\nclaude = \"agents-md\"\n")
 	writeSteeringTestFile(t, filepath.Join(root, "wiki", "AGENTS.md"), "@index.md\n")
@@ -81,14 +80,10 @@ func TestConvergeSteeringModeConvertsRealmPairs(t *testing.T) {
 	if err := convergeSteeringMode(home, root, io.Discard); err != nil {
 		t.Fatalf("convergeSteeringMode: %v", err)
 	}
-	for _, dir := range []string{root, filepath.Join(root, "wiki")} {
-		if _, err := os.Stat(filepath.Join(dir, "CLAUDE.md")); err == nil {
-			t.Errorf("%s/CLAUDE.md survives agents-md, hiding AGENTS.md from Claude", dir)
-		}
-		if _, err := os.Stat(filepath.Join(dir, "AGENTS.md")); err != nil {
-			t.Errorf("%s/AGENTS.md lost: %v", dir, err)
-		}
-	}
+	assertRealmCLIPathAbsent(t, root, "CLAUDE.md")
+	assertRealmShareCLIFile(t, root, "AGENTS.md", "## Capture surfaces\n", false)
+	assertRealmShareCLIFile(t, root, "wiki/AGENTS.md", "@index.md\n", false)
+	assertRealmShareCLIFile(t, root, "wiki/CLAUDE.md", loaderBlockText, false)
 }
 
 // A pair beside the global Claude steering is never converted, even in the

@@ -7,6 +7,7 @@ import { useApi } from "../utils/api";
 interface ApiWikiStatus {
   staleRepos: string[];
   allFresh: boolean;
+  missingBaseline?: boolean;
 }
 
 interface ApiIndexStatus {
@@ -50,7 +51,9 @@ export function Status() {
       {data.isRealmScope ? (
         <section className="health-section">
           <h3>Wiki Membership Drift</h3>
-          {data.wiki.allFresh ? (
+          {data.wiki.missingBaseline ? (
+            <p className="health-warn">No realm index baseline. Run <code>atomic wiki scan</code> in the realm.</p>
+          ) : data.wiki.allFresh ? (
             <p className="health-ok">Wiki membership matches the last scan.</p>
           ) : (
             <ul className="health-list">

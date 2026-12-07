@@ -76,7 +76,7 @@ func walkBucketTopics(bucketDir string) ([]BucketTopic, error) {
 		if name == "index.md" {
 			continue
 		}
-		if !strings.HasSuffix(name, ".md") {
+		if !e.Type().IsRegular() || !strings.HasSuffix(name, ".md") {
 			continue
 		}
 		fileNames = append(fileNames, name)
@@ -143,7 +143,7 @@ func countDescendantMD(dir string) (int, error) {
 			}
 			return nil
 		}
-		if osJunk[d.Name()] {
+		if !d.Type().IsRegular() || osJunk[d.Name()] {
 			return nil
 		}
 		if strings.HasSuffix(d.Name(), ".md") {
@@ -180,7 +180,7 @@ func walkDirChildren(dir string) ([]BucketTopic, error) {
 			topic.Path = name
 			topic.Dir = true
 			topics = append(topics, topic)
-		case name != "index.md" && strings.HasSuffix(name, ".md"):
+		case e.Type().IsRegular() && name != "index.md" && strings.HasSuffix(name, ".md"):
 			topic := readTopicMeta(filepath.Join(dir, name))
 			topic.Path = name
 			topics = append(topics, topic)
@@ -232,9 +232,11 @@ func readEntryMeta(path, fallbackTitle string) BucketTopic {
 	var meta map[string]any
 	var body string
 
-	if data, err := os.ReadFile(path); err == nil {
-		if m, b, ferr := frontmatter.Parse(string(data)); ferr == nil {
-			meta, body = m, b
+	if !isBucketSymlink(path) {
+		if data, err := os.ReadFile(path); err == nil {
+			if m, b, ferr := frontmatter.Parse(string(data)); ferr == nil {
+				meta, body = m, b
+			}
 		}
 	}
 
@@ -244,6 +246,11 @@ func readEntryMeta(path, fallbackTitle string) BucketTopic {
 		Tags:        deriveTags(meta),
 		Indexed:     hasRecognizedFrontmatterKey(meta),
 	}
+}
+
+func isBucketSymlink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
 }
 
 // hasRecognizedFrontmatterKey treats a nil meta — no block, or an unparseable
@@ -415,6 +422,9 @@ func indexOneDir(dir string, topics []BucketTopic, check bool) (IndexResult, err
 	}
 
 	indexPath := filepath.Join(dir, "index.md")
+	if isBucketSymlink(indexPath) {
+		return res, nil
+	}
 
 	var document string
 	if data, err := os.ReadFile(indexPath); err == nil {
@@ -478,9 +488,7 @@ func RebuildBucketTree(bucketDir string) (TopicCounts, []error) {
 	return total, errs
 }
 
-// renderBucketList renders one OKF §6 line per bucket, name-sorted, linked relative to
-// wikiDir as `atomic wiki linkify` does; a missing bucket directory renders "(missing)".
-func renderBucketList(wikiDir string, entries []BucketEntry) string {
+func renderBucketList(root string, entries []BucketEntry) string {
 	sorted := make([]BucketEntry, len(entries))
 	copy(sorted, entries)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
@@ -495,7 +503,7 @@ func renderBucketList(wikiDir string, entries []BucketEntry) string {
 				sb.WriteString("\n")
 			}
 
-			link, err := filepath.Rel(wikiDir, e.Path)
+			link, err := filepath.Rel(root, e.Path)
 			if err != nil {
 				link = e.Path
 			}
@@ -507,7 +515,11 @@ func renderBucketList(wikiDir string, entries []BucketEntry) string {
 			}
 
 			link += "/index.md"
-			desc := DeriveMemberDescription(filepath.Join(e.Path, "index.md"))
+			desc := ""
+			indexPath := filepath.Join(e.Path, "index.md")
+			if !isBucketSymlink(indexPath) {
+				desc = DeriveMemberDescription(indexPath)
+			}
 			if desc != "" {
 				fmt.Fprintf(&sb, "- [%s](%s) - %s", e.Name, link, desc)
 			} else {
@@ -519,29 +531,24 @@ func renderBucketList(wikiDir string, entries []BucketEntry) string {
 	return sb.String()
 }
 
-// rebuildRealmBucketList splices the realm `<wiki-bucket-list>` region. Zero
-// entries splices nothing, rather than an empty "## Buckets". It is separate
-// from RebuildAllBucketIndexes so a single-bucket rebuild can refresh the realm
-// list without re-walking every registered bucket.
-func rebuildRealmBucketList(wikiDir string, entries []BucketEntry) error {
-	if len(entries) == 0 {
+func rebuildRealmBucketList(root string, entries []BucketEntry) error {
+	indexPath := RealmIndexPath(root)
+	document, err := readRealmIndex(indexPath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	const tag = "wiki-bucket-list"
+	region, err := findRealmBlock(document, tag)
+	if err != nil {
+		return err
+	}
+	var content string
+	if len(entries) > 0 {
+		content = renderBucketList(root, entries)
+	} else if region.end == 0 {
 		return nil
 	}
-
-	indexPath := filepath.Join(wikiDir, "index.md")
-
-	var document string
-	if data, readErr := os.ReadFile(indexPath); readErr == nil {
-		document = string(data)
-	} else if !os.IsNotExist(readErr) {
-		return fmt.Errorf("read %s: %w", indexPath, readErr)
-	}
-
-	content := renderBucketList(wikiDir, entries)
-	newDocument, spliceErr := spliceManagedRegion(document, managedRegion{tag: "wiki-bucket-list", content: content})
-	if spliceErr != nil {
-		return fmt.Errorf("realm bucket list: %w", spliceErr)
-	}
+	newDocument := region.replace(document, renderManagedRegion(managedRegion{tag: tag, content: content}))
 	if newDocument == document {
 		return nil
 	}
@@ -549,19 +556,7 @@ func rebuildRealmBucketList(wikiDir string, entries []BucketEntry) error {
 	return writeFileAtomic(indexPath, []byte(newDocument))
 }
 
-// RebuildAllBucketIndexes rebuilds each bucket tree, then the realm list, and
-// returns counts by bucket name. Each failure adds one error without stopping the loop.
-//
-// root is unused; it exists for call-site symmetry with Scan, since registry
-// bucket paths are already absolute.
-func RebuildAllBucketIndexes(root, wikiDir string) (map[string]TopicCounts, []error) {
-	indexPath := filepath.Join(wikiDir, "index.md")
-
-	entries, err := readBucketEntries(indexPath)
-	if err != nil {
-		return nil, []error{fmt.Errorf("read bucket entries: %w", err)}
-	}
-
+func rebuildBucketTrees(entries []BucketEntry) (map[string]TopicCounts, []error) {
 	results := map[string]TopicCounts{}
 	var errs []error
 	for _, e := range entries {
@@ -573,10 +568,6 @@ func RebuildAllBucketIndexes(root, wikiDir string) (map[string]TopicCounts, []er
 		for _, rebErr := range rebErrs {
 			errs = append(errs, fmt.Errorf("bucket %q: %w", e.Name, rebErr))
 		}
-	}
-
-	if err := rebuildRealmBucketList(wikiDir, entries); err != nil {
-		errs = append(errs, err)
 	}
 
 	return results, errs

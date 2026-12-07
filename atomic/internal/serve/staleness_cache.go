@@ -93,7 +93,8 @@ func walkStaleness(realmRoot string) staleSets {
 }
 
 func copyStaleSets(src staleSets) staleSets {
-	return staleSets{Members: copyBoolSet(src.Members)}
+	src.Members = copyBoolSet(src.Members)
+	return src
 }
 
 func copyBoolSet(src map[string]bool) map[string]bool {

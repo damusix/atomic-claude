@@ -16,22 +16,27 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/bundlespec"
 )
 
-// setupBucketCLIRoot builds a minimal realm with a wiki/ directory and a
-// bucket folder at <root>/testbucket/.
-func setupBucketCLIRoot(t *testing.T) (root, bucketDir, wikiDir string) {
+func setupBucketCLIRoot(t *testing.T) (root, bucketDir, indexPath string) {
 	t.Helper()
 	root = t.TempDir()
-	wikiDir = filepath.Join(root, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// Minimal wiki/index.md with a <wiki-buckets> placeholder (will be created
-	// by bucket add if absent; we test both cases).
+	indexPath = filepath.Join(root, "index.md")
 	bucketDir = filepath.Join(root, "testbucket")
 	if err := os.MkdirAll(bucketDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return root, bucketDir, wikiDir
+	return root, bucketDir, indexPath
+}
+
+func spliceFixtureBucketEntry(indexPath, name, path string) error {
+	document, err := readRealmIndex(indexPath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	block, start, err := bucketRegistryBlock(document)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(indexPath, []byte(spliceBucketEntry(document, block, start, name, path)), 0o644)
 }
 
 // writeBucketCLIFile writes content to path, creating parent dirs.
@@ -62,8 +67,8 @@ func writeUnreadableAndUnpairedDirs(t *testing.T, bucketDir string) {
 }
 
 func TestBucketAdd_HardErrorBesideUnpairedRegionExitsNonzero(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	root, _, indexPath := setupBucketCLIRoot(t)
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 	writeUnreadableAndUnpairedDirs(t, filepath.Join(root, "notes"))
 
 	var out bytes.Buffer
@@ -75,8 +80,8 @@ func TestBucketAdd_HardErrorBesideUnpairedRegionExitsNonzero(t *testing.T) {
 // A malformed region in the user's own index.md is theirs to fix; it must not
 // fail the registration.
 func TestBucketAdd_UnpairedRegionAloneExitsZero(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	root, _, indexPath := setupBucketCLIRoot(t)
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 	writeBucketCLIFile(t, filepath.Join(root, "notes", "broken", "index.md"), "<bucket-docs>\n\nno close tag\n")
 
 	var out bytes.Buffer
@@ -91,10 +96,9 @@ func TestBucketAdd_UnpairedRegionAloneExitsZero(t *testing.T) {
 // `bucket add -h` once created a bucket named "-h"; a help probe must leave
 // every site a real add writes untouched.
 func TestBucketAdd_HelpProbeLeavesAllMutationSitesUntouched(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
 
-	indexPath := filepath.Join(wikiDir, "index.md")
 	writeBucketCLIFile(t, indexPath, "# Wiki index\n\nSome content.\n")
 	claudeMDPath := filepath.Join(root, "CLAUDE.md")
 	writeBucketCLIFile(t, claudeMDPath, "# CLAUDE.md\n\nSome content.\n")
@@ -119,16 +123,15 @@ func TestBucketAdd_HelpProbeLeavesAllMutationSitesUntouched(t *testing.T) {
 		t.Error("realm-root -h/ directory was created")
 	}
 
-	// Site 2: no <bucket> entry in wiki/index.md; file is byte-identical.
 	indexAfter, err := os.ReadFile(indexPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(indexBefore, indexAfter) {
-		t.Errorf("wiki/index.md was modified by a help probe: before %q, after %q", indexBefore, indexAfter)
+		t.Errorf("realm index.md was modified by a help probe: before %q, after %q", indexBefore, indexAfter)
 	}
 	if strings.Contains(string(indexAfter), `name="-h"`) {
-		t.Error("wiki/index.md gained a <bucket name=\"-h\"> entry")
+		t.Error("realm index.md gained a <bucket name=\"-h\"> entry")
 	}
 
 	// Site 3: no ## Capture surfaces bullet in the realm CLAUDE.md; file is
@@ -146,12 +149,11 @@ func TestBucketAdd_HelpProbeLeavesAllMutationSitesUntouched(t *testing.T) {
 }
 
 func TestWriteWikiBucketsBlock_AppendsWhenAbsent(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 
-	indexPath := filepath.Join(wikiDir, "index.md")
 	writeBucketCLIFile(t, indexPath, "# Wiki index\n\nSome content.\n")
 
-	if err := spliceBucketEntry(indexPath, "research", filepath.Join(root, "research")); err != nil {
+	if err := spliceFixtureBucketEntry(indexPath, "research", filepath.Join(root, "research")); err != nil {
 		t.Fatalf("spliceBucketEntry: %v", err)
 	}
 
@@ -170,35 +172,14 @@ func TestWriteWikiBucketsBlock_AppendsWhenAbsent(t *testing.T) {
 	}
 }
 
-func TestWriteWikiBucketsBlock_IdempotentReSplice(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
-	indexPath := filepath.Join(wikiDir, "index.md")
-	writeBucketCLIFile(t, indexPath, "# Wiki\n")
-
-	bucketPath := filepath.Join(root, "research")
-	if err := spliceBucketEntry(indexPath, "research", bucketPath); err != nil {
-		t.Fatalf("first splice: %v", err)
-	}
-	if err := spliceBucketEntry(indexPath, "research", bucketPath); err != nil {
-		t.Fatalf("second splice: %v", err)
-	}
-
-	data, _ := os.ReadFile(indexPath)
-	count := strings.Count(string(data), `name="research"`)
-	if count != 1 {
-		t.Errorf("expected 1 entry, got %d", count)
-	}
-}
-
 func TestWriteWikiBucketsBlock_MultipleEntries(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
-	indexPath := filepath.Join(wikiDir, "index.md")
+	root, _, indexPath := setupBucketCLIRoot(t)
 	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 
-	if err := spliceBucketEntry(indexPath, "research", filepath.Join(root, "research")); err != nil {
+	if err := spliceFixtureBucketEntry(indexPath, "research", filepath.Join(root, "research")); err != nil {
 		t.Fatal(err)
 	}
-	if err := spliceBucketEntry(indexPath, "raw", filepath.Join(root, "raw")); err != nil {
+	if err := spliceFixtureBucketEntry(indexPath, "raw", filepath.Join(root, "raw")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -213,8 +194,7 @@ func TestWriteWikiBucketsBlock_MultipleEntries(t *testing.T) {
 }
 
 func TestWriteWikiBucketsBlock_RemovesDeclinedAttr(t *testing.T) {
-	_, _, wikiDir := setupBucketCLIRoot(t)
-	indexPath := filepath.Join(wikiDir, "index.md")
+	_, _, indexPath := setupBucketCLIRoot(t)
 	writeBucketCLIFile(t, indexPath, `# Wiki
 
 <wiki-buckets declined="true">
@@ -223,7 +203,7 @@ func TestWriteWikiBucketsBlock_RemovesDeclinedAttr(t *testing.T) {
 ## Members
 `)
 
-	if err := spliceBucketEntry(indexPath, "research", "/realm/research"); err != nil {
+	if err := spliceFixtureBucketEntry(indexPath, "research", "/realm/research"); err != nil {
 		t.Fatalf("spliceBucketEntry: %v", err)
 	}
 
@@ -239,11 +219,9 @@ func TestWriteWikiBucketsBlock_RemovesDeclinedAttr(t *testing.T) {
 }
 
 func TestWriteWikiBucketsBlock_CreateIndexWhenAbsent(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
-	indexPath := filepath.Join(wikiDir, "index.md")
-	// Do NOT pre-create indexPath.
+	root, _, indexPath := setupBucketCLIRoot(t)
 
-	if err := spliceBucketEntry(indexPath, "research", filepath.Join(root, "research")); err != nil {
+	if err := spliceFixtureBucketEntry(indexPath, "research", filepath.Join(root, "research")); err != nil {
 		t.Fatalf("spliceBucketEntry on missing file: %v", err)
 	}
 
@@ -559,9 +537,8 @@ func TestBucketIndexStub_PreservesExisting(t *testing.T) {
 // via wikiAction: splices the block, writes the AGENTS.md section, creates
 // the bucket index.md stub.
 func TestBucketAdd_RegistersAndSplices(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	indexPath := filepath.Join(wikiDir, "index.md")
 	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 
 	var out bytes.Buffer
@@ -573,7 +550,7 @@ func TestBucketAdd_RegistersAndSplices(t *testing.T) {
 	// Block spliced.
 	data, _ := os.ReadFile(indexPath)
 	if !strings.Contains(string(data), `name="mybucket"`) {
-		t.Errorf("bucket entry missing from wiki/index.md:\n%s", string(data))
+		t.Errorf("bucket entry missing from realm index.md:\n%s", data)
 	}
 
 	// Bucket dir created.
@@ -589,9 +566,9 @@ func TestBucketAdd_RegistersAndSplices(t *testing.T) {
 }
 
 func TestBucketAdd_ExistingMaterialIndexedAtEveryLevel(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 	notes := filepath.Join(root, "notes")
 	userFile := filepath.Join(notes, "meetings", "kickoff.md")
 	userContent := "---\ntitle: Kickoff\n---\n\nUser notes.\n"
@@ -619,9 +596,9 @@ func TestBucketAdd_ExistingMaterialIndexedAtEveryLevel(t *testing.T) {
 }
 
 func TestBucketAdd_RefusesReservedNameWiki(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 
 	var out bytes.Buffer
 	code := wikiAction([]string{"bucket", "add", "--root=" + root, "wiki"}, claudeHome, nil, root, &out)
@@ -631,9 +608,9 @@ func TestBucketAdd_RefusesReservedNameWiki(t *testing.T) {
 }
 
 func TestBucketAdd_RefusesDoubleRegister(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 
 	var out bytes.Buffer
 	if code := wikiAction([]string{"bucket", "add", "--root=" + root, "mybucket"}, claudeHome, nil, root, &out); code != 0 {
@@ -646,12 +623,9 @@ func TestBucketAdd_RefusesDoubleRegister(t *testing.T) {
 	}
 }
 
-// The registry in wiki/index.md is the only record of a bucket, so a name
-// already listed there is a double register even with nothing else on disk.
 func TestBucketAdd_RefusesNameAlreadyInRegistry(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	indexPath := filepath.Join(wikiDir, "index.md")
 	writeBucketCLIFile(t, indexPath, "# Wiki\n\n<wiki-buckets>\n<bucket name=\"mybucket\" path=\""+filepath.Join(root, "mybucket")+"\"/>\n</wiki-buckets>\n")
 	realmCLAUDE := filepath.Join(root, "CLAUDE.md")
 	writeBucketCLIFile(t, realmCLAUDE, "# Realm\n")
@@ -670,35 +644,27 @@ func TestBucketAdd_RefusesNameAlreadyInRegistry(t *testing.T) {
 	}
 }
 
-// Buckets carry no derived state under wiki/: add touches index.md and nothing
-// else there.
-func TestBucketAdd_WritesNothingUnderWikiButIndex(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+func TestBucketAdd_DoesNotCreateWiki(t *testing.T) {
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 
 	var out bytes.Buffer
 	if code := wikiAction([]string{"bucket", "add", "--root=" + root, "mybucket"}, claudeHome, nil, root, &out); code != 0 {
 		t.Fatalf("bucket add returned %d", code)
 	}
 
-	entries, err := os.ReadDir(wikiDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if e.Name() != "index.md" {
-			t.Errorf("bucket add created wiki/%s", e.Name())
-		}
+	if _, err := os.Lstat(filepath.Join(root, "wiki")); !os.IsNotExist(err) {
+		t.Errorf("bucket add should not create wiki/: %v", err)
 	}
 }
 
 // Behind a loader CLAUDE.md, AGENTS.md is the file Claude loads, so the
 // placeholder the model fills must land there.
 func TestBucketAdd_WritesCaptureSectionToSharedAgentsMD(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 
 	realmAGENTS := filepath.Join(root, "AGENTS.md")
 	writeBucketCLIFile(t, realmAGENTS, "# Realm config\n\nexisting content\n")
@@ -727,9 +693,9 @@ func TestBucketAdd_WritesCaptureSectionToSharedAgentsMD(t *testing.T) {
 // A realm from before the steering pair keeps its capture surfaces in a
 // CLAUDE.md that imports no AGENTS.md; an AGENTS.md there would never load.
 func TestBucketAdd_LegacyRealmKeepsCaptureSectionInCLAUDEMD(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 	realmCLAUDE := filepath.Join(root, "CLAUDE.md")
 	prior := "# Realm\n\n## Capture surfaces\n\n- `" + filepath.Join(root, "research", "index.md") + "` <!-- notes -->\n\n## TODO\n\n- item\n"
 	writeBucketCLIFile(t, realmCLAUDE, prior)
@@ -753,9 +719,9 @@ func TestBucketAdd_LegacyRealmKeepsCaptureSectionInCLAUDEMD(t *testing.T) {
 }
 
 func TestBucketAdd_UnimportingCLAUDEMDGetsNewCaptureSection(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 	realmCLAUDE := filepath.Join(root, "CLAUDE.md")
 	writeBucketCLIFile(t, realmCLAUDE, "# Realm\n\nrules\n")
 
@@ -776,9 +742,9 @@ func TestBucketAdd_UnimportingCLAUDEMDGetsNewCaptureSection(t *testing.T) {
 // One section is better than two, so an AGENTS.md that already holds it keeps
 // it; the user learns that their CLAUDE.md hides it from Claude.
 func TestBucketAdd_WarnsWhenCLAUDEMDDoesNotImportTheSectionFile(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 	realmAGENTS := filepath.Join(root, "AGENTS.md")
 	writeBucketCLIFile(t, realmAGENTS, "## Capture surfaces\n\n- `"+filepath.Join(root, "research", "index.md")+"`\n")
 	realmCLAUDE := filepath.Join(root, "CLAUDE.md")
@@ -814,9 +780,9 @@ func TestBucketAdd_WarnsWhenCLAUDEMDDoesNotImportTheSectionFile(t *testing.T) {
 }
 
 func TestBucketAdd_AppendsToExistingAgentsMDWithoutSection(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 	realmAGENTS := filepath.Join(root, "AGENTS.md")
 	prior := "# Realm rules\n\n- keep it short\n"
 	writeBucketCLIFile(t, realmAGENTS, prior)
@@ -835,9 +801,9 @@ func TestBucketAdd_AppendsToExistingAgentsMDWithoutSection(t *testing.T) {
 // On a case-sensitive filesystem a lowercase claude.md loader is the realm's
 // loader; a second CLAUDE.md beside it would load AGENTS.md twice.
 func TestBucketAdd_LowercaseLoaderGetsNoSecondLoader(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 	writeBucketCLIFile(t, filepath.Join(root, "claude.md"), string(bundlespec.ScopeSteering.LoaderDocument()))
 
 	var out bytes.Buffer
@@ -862,9 +828,9 @@ func TestBucketAdd_LowercaseLoaderGetsNoSecondLoader(t *testing.T) {
 // A realm with no steering yet gets the pair, so Claude loads the new section
 // through the loader.
 func TestBucketAdd_CreatesRealmSteeringPair(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 
 	var out bytes.Buffer
 	if code := wikiAction([]string{"bucket", "add", "--root=" + root, "notes"}, claudeHome, nil, root, &out); code != 0 {
@@ -882,9 +848,9 @@ func TestBucketAdd_CreatesRealmSteeringPair(t *testing.T) {
 }
 
 func TestBucketList_NoBuckets(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 
 	var out bytes.Buffer
 	code := wikiAction([]string{"bucket", "list", "--root=" + root}, claudeHome, nil, root, &out)
@@ -897,9 +863,9 @@ func TestBucketList_NoBuckets(t *testing.T) {
 }
 
 func TestBucketList_PrintsNameAndPath(t *testing.T) {
-	root, bucketDir, wikiDir := setupBucketCLIRoot(t)
+	root, bucketDir, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 	writeBucketCLIFile(t, filepath.Join(bucketDir, "a.md"), "content\n")
 
 	var out bytes.Buffer
@@ -917,9 +883,9 @@ func TestBucketList_PrintsNameAndPath(t *testing.T) {
 }
 
 func TestBucketAdd_FailsWhenAgentsMDUnwritable(t *testing.T) {
-	root, _, wikiDir := setupBucketCLIRoot(t)
+	root, _, indexPath := setupBucketCLIRoot(t)
 	claudeHome := t.TempDir()
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 
 	if err := os.MkdirAll(filepath.Join(root, "AGENTS.md"), 0o755); err != nil {
 		t.Fatalf("setup: %v", err)
@@ -940,11 +906,8 @@ func TestBucketAdd_SpaceFormRoot_FlagBeforeName(t *testing.T) {
 	cwd := t.TempDir() // completely separate from realm
 	claudeHome := t.TempDir()
 
-	wikiDir := filepath.Join(realm, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	indexPath := filepath.Join(realm, "index.md")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 
 	var out bytes.Buffer
 	// Space form, flag before positional: ["--root", realm, "mybucket"]
@@ -953,8 +916,8 @@ func TestBucketAdd_SpaceFormRoot_FlagBeforeName(t *testing.T) {
 		t.Fatalf("bucket add --root <space> returned %d; output: %q", code, out.String())
 	}
 
-	if data, _ := os.ReadFile(filepath.Join(wikiDir, "index.md")); !strings.Contains(string(data), `name="mybucket"`) {
-		t.Errorf("bucket not registered in the realm's wiki/index.md:\n%s", data)
+	if data, _ := os.ReadFile(indexPath); !strings.Contains(string(data), `name="mybucket"`) {
+		t.Errorf("bucket not registered in the realm's index.md:\n%s", data)
 	}
 
 	// bucket dir must be under realm.
@@ -981,11 +944,8 @@ func TestBucketAdd_SpaceFormRoot_NameBeforeFlag(t *testing.T) {
 	cwd := t.TempDir() // completely separate from realm
 	claudeHome := t.TempDir()
 
-	wikiDir := filepath.Join(realm, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	indexPath := filepath.Join(realm, "index.md")
+	writeBucketCLIFile(t, indexPath, "# Wiki\n")
 
 	var out bytes.Buffer
 	// Space form, name before flag (the reported bug): ["mybucket", "--root", realm]
@@ -994,8 +954,8 @@ func TestBucketAdd_SpaceFormRoot_NameBeforeFlag(t *testing.T) {
 		t.Fatalf("bucket add <name> --root <path> returned %d; output: %q", code, out.String())
 	}
 
-	if data, _ := os.ReadFile(filepath.Join(wikiDir, "index.md")); !strings.Contains(string(data), `name="mybucket"`) {
-		t.Errorf("bucket not registered in the realm's wiki/index.md (cwd=%s realm=%s):\n%s", cwd, realm, data)
+	if data, _ := os.ReadFile(indexPath); !strings.Contains(string(data), `name="mybucket"`) {
+		t.Errorf("bucket not registered in the realm's index.md (cwd=%s realm=%s):\n%s", cwd, realm, data)
 	}
 
 	// bucket dir must be under realm.
@@ -1023,11 +983,7 @@ func TestBucketVerb_RefusesUnknownArg(t *testing.T) {
 	cwd := t.TempDir()
 	claudeHome := t.TempDir()
 
-	wikiDir := filepath.Join(realm, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, filepath.Join(realm, "index.md"), "# Wiki\n")
 
 	var out bytes.Buffer
 	// Pass an unrecognized flag after the positional name — must be rejected.
@@ -1042,11 +998,7 @@ func TestBucketAdd_ExtraPositionalRefused(t *testing.T) {
 	cwd := t.TempDir()
 	claudeHome := t.TempDir()
 
-	wikiDir := filepath.Join(realm, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, filepath.Join(realm, "index.md"), "# Wiki\n")
 
 	var out bytes.Buffer
 	// Extra positional after name.
@@ -1064,11 +1016,7 @@ func TestBucketVerb_EmptyRootValueRefused(t *testing.T) {
 	cwd := t.TempDir()
 	claudeHome := t.TempDir()
 
-	wikiDir := filepath.Join(realm, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeBucketCLIFile(t, filepath.Join(wikiDir, "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, filepath.Join(realm, "index.md"), "# Wiki\n")
 
 	verbs := [][]string{
 		{"bucket", "add", "--root=", "mybucket"},

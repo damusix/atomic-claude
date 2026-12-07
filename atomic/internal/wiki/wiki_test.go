@@ -1,6 +1,7 @@
 package wiki_test
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -93,7 +94,7 @@ func setupFixtureTree(t *testing.T) string {
 }
 
 func indexMDPath(root string) string {
-	return filepath.Join(root, "wiki", "index.md")
+	return filepath.Join(root, "index.md")
 }
 
 func readIndexMD(t *testing.T, root string) string {
@@ -113,24 +114,13 @@ func TestScan_HappyPath(t *testing.T) {
 		t.Fatalf("Scan: %v", err)
 	}
 
-	for _, sub := range []string{"wiki/index.md", "wiki/README.md", "wiki/CLAUDE.md", "wiki/repos", "wiki/concerns"} {
-		p := filepath.Join(root, sub)
-		if _, err := os.Lstat(p); err != nil {
-			t.Errorf("expected scaffold path %s to exist: %v", sub, err)
-		}
-	}
-
-	// wiki/ is a git repo
-	gitDir := filepath.Join(root, "wiki", ".git")
-	if _, err := os.Lstat(gitDir); err != nil {
-		t.Errorf("wiki/.git not found — git init not run: %v", err)
-	}
-
-	if _, err := os.Lstat(filepath.Join(root, "wiki", ".gitignore")); err == nil {
-		t.Error("scan wrote wiki/.gitignore; the wiki has no ignored state")
-	}
-
 	content := readIndexMD(t, root)
+	if !strings.Contains(content, "capture buckets") || !strings.Contains(content, "member repos") {
+		t.Errorf("index does not explain realm capture and indexing:\n%s", content)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "wiki")); !os.IsNotExist(err) {
+		t.Errorf("scan created a nested wiki: %v", err)
+	}
 
 	if !strings.Contains(content, `<wiki-scan`) {
 		t.Error("index.md missing <wiki-scan open tag")
@@ -276,338 +266,103 @@ func TestScan_Idempotent_NarrativePreserved(t *testing.T) {
 	}
 }
 
-func TestScan_SummarizedPreserved(t *testing.T) {
-	root := t.TempDir()
-	repoA := makeGitRepo(t, root, "repoA")
-	_ = repoA
-
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	// Manually mark repoA as summarized and create the summary file.
-	summaryPath := filepath.Join(root, "wiki", "repos", "repoA.md")
-	if err := os.MkdirAll(filepath.Dir(summaryPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(summaryPath, []byte("# repoA summary\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Rewrite index.md to mark repoA as summarized.
-	content := readIndexMD(t, root)
-	content = strings.ReplaceAll(content, `status="pending"`, `status="summarized" summary="repos/repoA.md"`)
-	if err := os.WriteFile(indexMDPath(root), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Re-scan — summarized entry with existing summary file must be preserved.
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("second Scan: %v", err)
-	}
-
-	afterRescan := readIndexMD(t, root)
-	if !strings.Contains(afterRescan, `status="summarized"`) {
-		t.Errorf("summarized status not preserved; content:\n%s", afterRescan)
-	}
-}
-
-func TestScan_SummarizedDowngradedWhenFileMissing(t *testing.T) {
+func TestScan_LeavesLegacyContentAlone(t *testing.T) {
 	root := t.TempDir()
 	makeGitRepo(t, root, "repoA")
+	writeFile(t, root, "wiki/repos/repoA.md", "# Old summary\n")
+	legacy := "<wiki-scan>\n<repo path=\"repoA\" status=\"summarized\" summary=\"repos/repoA.md\"/>\n</wiki-scan>\n"
+	writeFile(t, root, "wiki/index.md", legacy)
 
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
+	members, err := wiki.Scan(root, wiki.Options{Clock: fixedClock()})
+	if err != nil || len(members) != 1 || members[0].Status != "pending" {
+		t.Fatalf("scan classified from legacy content: %v, %v", members, err)
 	}
-
-	// Mark repoA as summarized but DO NOT create the summary file.
-	content := readIndexMD(t, root)
-	content = strings.ReplaceAll(content, `status="pending"`, `status="summarized" summary="repos/repoA.md"`)
-	if err := os.WriteFile(indexMDPath(root), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Re-scan — with no summary file, must downgrade to pending.
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("second Scan: %v", err)
-	}
-
-	afterRescan := readIndexMD(t, root)
-	if strings.Contains(afterRescan, `status="summarized"`) {
-		t.Errorf("summarized without summary file should have been downgraded; content:\n%s", afterRescan)
-	}
-	if !strings.Contains(afterRescan, `status="pending"`) {
-		t.Errorf("repoA should be pending after downgrade; content:\n%s", afterRescan)
+	if got := readFileContent(t, filepath.Join(root, "wiki", "index.md")); got != legacy {
+		t.Fatalf("legacy index changed:\n%s", got)
 	}
 }
 
-func TestScan_SummarizedDiscoveredFromDisk(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoB")
-
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	// Summary file exists on disk but no prior index entry says "summarized".
-	summaryPath := filepath.Join(root, "wiki", "repos", "repoB.md")
-	if err := os.WriteFile(summaryPath, []byte("# repoB summary\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("second Scan: %v", err)
-	}
-
-	content := readIndexMD(t, root)
-	if !strings.Contains(content, `<repo path="repoB" status="summarized" summary="repos/repoB.md"/>`) {
-		t.Errorf("summary on disk should classify repoB as summarized; content:\n%s", content)
-	}
-	if !strings.Contains(content, `- [repoB](repos/repoB.md)`) {
-		t.Errorf("Members section should link summarized repoB to its wiki page; content:\n%s", content)
-	}
-}
-
-func TestScan_SummarizedDiscoveredDirForm(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoB")
-
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	// Domain-split summary: wiki/repos/repoB/<domain>.md, no single repoB.md.
-	domainPath := filepath.Join(root, "wiki", "repos", "repoB", "cloud.md")
-	if err := os.MkdirAll(filepath.Dir(domainPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(domainPath, []byte("# repoB cloud domain\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("second Scan: %v", err)
-	}
-
-	content := readIndexMD(t, root)
-	if !strings.Contains(content, `<repo path="repoB" status="summarized" summary="repos/repoB/"/>`) {
-		t.Errorf("domain-dir summary should classify repoB as summarized; content:\n%s", content)
-	}
-	if !strings.Contains(content, `- [repoB](repos/repoB/)`) {
-		t.Errorf("Members section should link summarized repoB to its summary dir; content:\n%s", content)
-	}
-}
-
-func TestScan_SignalsWinOverDiscoveredSummary(t *testing.T) {
-	root := t.TempDir()
-	repoA := makeGitRepo(t, root, "repoA")
-	writeSignals(t, repoA)
-
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	// Leftover summary from before the repo graduated to signals.
-	summaryPath := filepath.Join(root, "wiki", "repos", "repoA.md")
-	if err := os.WriteFile(summaryPath, []byte("# repoA summary\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("second Scan: %v", err)
-	}
-
-	content := readIndexMD(t, root)
-	if !strings.Contains(content, `<repo path="repoA" status="indexed"`) {
-		t.Errorf("repo with signals should stay indexed even with a leftover summary; content:\n%s", content)
-	}
-}
-
-func TestScan_CollisionNoIndexMD(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
-
-	// Create wiki/ dir without index.md
-	wikiDir := filepath.Join(root, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	opts := wiki.Options{Clock: fixedClock()}
-	_, err := wiki.Scan(root, opts)
-	if err == nil {
-		t.Fatal("expected error for wiki/ without index.md, got nil")
-	}
-	if !strings.Contains(err.Error(), wikiDir) && !strings.Contains(err.Error(), "wiki") {
-		t.Errorf("error should name the path; got: %v", err)
-	}
-}
-
-func TestScan_CollisionIndexMDMissingMarker(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
-
-	// Create wiki/index.md without the wiki-scan marker
-	wikiDir := filepath.Join(root, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	indexPath := filepath.Join(wikiDir, "index.md")
-	if err := os.WriteFile(indexPath, []byte("# Some existing wiki without marker\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	opts := wiki.Options{Clock: fixedClock()}
-	_, err := wiki.Scan(root, opts)
-	if err == nil {
-		t.Fatal("expected error for index.md without wiki-scan marker, got nil")
-	}
-	if !strings.Contains(err.Error(), indexPath) && !strings.Contains(err.Error(), "wiki") {
-		t.Errorf("error should name the path; got: %v", err)
-	}
-}
-
-// The documented setup flow is `wiki init --scope realm` then `wiki scan`;
-// init's own AGENTS.md and CLAUDE.md loader must not trip the collision guard.
-func TestScan_AfterInitRealmScopeSucceeds(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
-
-	if _, err := wiki.InitRealmScope(root); err != nil {
-		t.Fatal(err)
-	}
-	steeringPath := filepath.Join(root, "wiki", "CLAUDE.md")
-	steering, err := os.ReadFile(steeringPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, wiki.Options{Clock: fixedClock()}); err != nil {
-		t.Fatalf("scan after init: %v", err)
-	}
-
-	index, err := os.ReadFile(filepath.Join(root, "wiki", "index.md"))
-	if err != nil {
-		t.Fatalf("index.md not written: %v", err)
-	}
-	if !strings.Contains(string(index), "<wiki-scan") {
-		t.Errorf("index.md lacks the <wiki-scan> marker:\n%s", index)
-	}
-	after, err := os.ReadFile(steeringPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(after) != string(steering) {
-		t.Errorf("scan rewrote init's CLAUDE.md: got %q, want %q", after, steering)
-	}
-}
-
-// A wiki/ initialized before the loader pair holds only a scaffold CLAUDE.md;
-// upgrading the binary must not turn that documented setup into a collision.
-func TestScan_AfterPrePairInitSucceeds(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
-	if _, err := wiki.InitRealmScope(root); err != nil {
-		t.Fatal(err)
-	}
-	wikiDir := filepath.Join(root, "wiki")
-	scaffold, err := os.ReadFile(filepath.Join(wikiDir, "AGENTS.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(wikiDir, "AGENTS.md")); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, wikiDir, "CLAUDE.md", string(scaffold))
-
-	if _, err := wiki.Scan(root, wiki.Options{Clock: fixedClock()}); err != nil {
-		t.Fatalf("scan after pre-pair init: %v", err)
-	}
-}
-
-// The init exemption is exact: a wiki/ holding anything beyond init's own
-// unedited files is foreign content the guard must still protect.
-func TestScan_CollisionForeignContentBesideInit(t *testing.T) {
-	cases := map[string]func(t *testing.T, wikiDir string){
-		"edited CLAUDE.md": func(t *testing.T, wikiDir string) {
-			writeFile(t, wikiDir, "CLAUDE.md", "# my own notes\n")
-		},
-		"edited AGENTS.md": func(t *testing.T, wikiDir string) {
-			writeFile(t, wikiDir, "AGENTS.md", "# my own notes\n")
-		},
-		"extra file": func(t *testing.T, wikiDir string) {
-			writeFile(t, wikiDir, "notes.md", "notes\n")
-		},
-		"nested dir": func(t *testing.T, wikiDir string) {
-			if err := os.MkdirAll(filepath.Join(wikiDir, "wiki"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-		},
-		"symlinked CLAUDE.md": func(t *testing.T, wikiDir string) {
-			steeringPath := filepath.Join(wikiDir, "CLAUDE.md")
-			scaffold, err := os.ReadFile(steeringPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			target := filepath.Join(t.TempDir(), "CLAUDE.md")
-			if err := os.WriteFile(target, scaffold, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Remove(steeringPath); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(target, steeringPath); err != nil {
-				t.Fatal(err)
-			}
-		},
-	}
-	for name, setup := range cases {
-		t.Run(name, func(t *testing.T) {
+func TestScan_RefusesUnsafeRootIndex(t *testing.T) {
+	for _, kind := range []string{"directory", "symlink", "dangling symlink"} {
+		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
-			makeGitRepo(t, root, "repoA")
-			if _, err := wiki.InitRealmScope(root); err != nil {
-				t.Fatal(err)
+			indexPath := indexMDPath(root)
+			target := filepath.Join(t.TempDir(), "target.md")
+			sentinel := "# Do not rewrite\n"
+			switch kind {
+			case "directory":
+				if err := os.Mkdir(indexPath, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if kind == "symlink" {
+					writeFile(t, filepath.Dir(target), filepath.Base(target), sentinel)
+				}
+				if err := os.Symlink(target, indexPath); err != nil {
+					t.Fatal(err)
+				}
 			}
-			wikiDir := filepath.Join(root, "wiki")
-			setup(t, wikiDir)
 
-			_, err := wiki.Scan(root, wiki.Options{Clock: fixedClock()})
-			if err == nil {
-				t.Fatal("expected collision error, got nil")
+			if _, err := wiki.Scan(root, wiki.Options{Clock: fixedClock()}); err == nil || !strings.Contains(err.Error(), indexPath) {
+				t.Fatalf("expected an error naming the unsafe index, got %v", err)
 			}
-			if !strings.Contains(err.Error(), wikiDir) {
-				t.Errorf("error should name %s; got: %v", wikiDir, err)
-			}
-			if _, statErr := os.Stat(filepath.Join(wikiDir, "index.md")); !os.IsNotExist(statErr) {
-				t.Errorf("refused scan must not write index.md (stat err: %v)", statErr)
+			switch kind {
+			case "symlink":
+				if got := readFileContent(t, target); got != sentinel {
+					t.Fatalf("target of index symlink changed: %q", got)
+				}
+			case "dangling symlink":
+				if _, err := os.Lstat(target); !os.IsNotExist(err) {
+					t.Fatalf("created target of dangling index symlink: %v", err)
+				}
 			}
 		})
 	}
 }
 
-func TestScan_GitInitSkippedIfAlreadyRepo(t *testing.T) {
+func TestScan_RefusesMalformedRootMarkers(t *testing.T) {
+	for _, damaged := range []string{
+		"<wiki-scan root=\"x\">\n",
+		"<wiki-scan>\n## Not generated data\n</wiki-scan>\n",
+		"<wiki-member-list>\n",
+		"<wiki-buckets>\n",
+		"<wiki-bucket-list>\n",
+	} {
+		t.Run(strings.TrimSpace(damaged), func(t *testing.T) {
+			root := t.TempDir()
+			content := "# Authored realm\n\n" + damaged + "\nDo not erase this prose.\n"
+			writeFile(t, root, "index.md", content)
+			if _, err := wiki.Scan(root, wiki.Options{Clock: fixedClock()}); err == nil {
+				t.Fatal("malformed root markers were accepted")
+			}
+			if got := readIndexMD(t, root); got != content {
+				t.Fatalf("damaged root index changed:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestScan_PreservesAuthoredRootIndex(t *testing.T) {
 	root := t.TempDir()
 	makeGitRepo(t, root, "repoA")
-
-	opts := wiki.Options{Clock: fixedClock()}
-
-	// First scan — creates wiki/ and runs git init
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
+	authored := "---\ntitle: Our realm\n---\n\n# Authored realm\n\n" +
+		"```markdown\n<wiki-scan>\n<repo path=\"example\" status=\"indexed\"/>\n</wiki-scan>\n```\n\n" +
+		"Do not rewrite `index.md`."
+	writeFile(t, root, "index.md", authored)
+	writeFile(t, root, "wiki/ordinary.md", "Unrelated legacy page.\n")
+	if _, err := wiki.Scan(root, wiki.Options{Clock: fixedClock()}); err != nil {
+		t.Fatal(err)
 	}
-	// Verify wiki is a git repo
-	if _, err := os.Lstat(filepath.Join(root, "wiki", ".git")); err != nil {
-		t.Fatal("wiki/.git not found after first scan")
+	if got := readIndexMD(t, root); !strings.HasPrefix(got, authored) || !strings.Contains(got, "- [repoA](repoA/)") {
+		t.Fatalf("scan did not preserve existing prose or list the member:\n%s", got)
 	}
-
-	// Second scan — must not error (git init skipped gracefully)
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("second Scan (re-scan existing wiki): %v", err)
+	legacy, err := os.ReadDir(filepath.Join(root, "wiki"))
+	if err != nil || len(legacy) != 1 || legacy[0].Name() != "ordinary.md" {
+		t.Fatalf("scan changed ordinary legacy content: %v, %v", legacy, err)
+	}
+	members, err := wiki.ReadScanMembers(indexMDPath(root))
+	if err != nil || len(members) != 1 || members[0].Path != "repoA" {
+		t.Fatalf("parsed the fenced example rather than the actual baseline: %v, %v", members, err)
 	}
 }
 
@@ -635,13 +390,11 @@ func TestScan_WikiDirSkippedDuringWalk(t *testing.T) {
 	root := t.TempDir()
 	makeGitRepo(t, root, "repoA")
 
+	makeGitRepo(t, root, "wiki")
 	opts := wiki.Options{Clock: fixedClock()}
-	// First scan creates wiki/
 	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
+		t.Fatalf("Scan: %v", err)
 	}
-
-	// Run git init in wiki/ (already done by scan), verify wiki itself not counted as member
 	content := readIndexMD(t, root)
 	if strings.Contains(content, `path="wiki"`) {
 		t.Errorf("wiki dir must not be counted as member; content:\n%s", content)
@@ -725,9 +478,7 @@ func TestScan_IndexedMemberHasSignalsAttribute(t *testing.T) {
 	}
 }
 
-// TestScan_MembersSectionPresent verifies that after a scan, wiki/index.md
-// contains a managed ## Members section wrapped in the wiki-member-list XML
-// region, with no legacy comment markers.
+// TestScan_MembersSectionPresent verifies that scan writes a managed members list.
 func TestScan_MembersSectionPresent(t *testing.T) {
 	root := t.TempDir()
 	repoA := makeGitRepo(t, root, "repoA")
@@ -765,10 +516,8 @@ func TestScan_MembersSectionLinksIndexed(t *testing.T) {
 	}
 
 	content := readIndexMD(t, root)
-	// indexed → link to ../<repo>/.claude/project/signals.md
-	// index.md is at wiki/index.md; repoA is at root/repoA → rel = ../repoA/.claude/project/signals.md
-	if !strings.Contains(content, "../repoA/.claude/project/signals.md") {
-		t.Errorf("indexed repoA missing signals.md link:\n%s", content)
+	if !strings.Contains(content, "- [repoA](repoA/.claude/project/signals.md)") {
+		t.Errorf("indexed repoA missing realm-relative signals.md link:\n%s", content)
 	}
 	if !strings.Contains(content, "[repoA]") {
 		t.Errorf("indexed repoA missing [repoA] link text:\n%s", content)
@@ -785,49 +534,11 @@ func TestScan_MembersSectionLinksPending(t *testing.T) {
 	}
 
 	content := readIndexMD(t, root)
-	// pending → link to ../<repo>/
-	if !strings.Contains(content, "../repoB/") {
-		t.Errorf("pending repoB missing ../<repo>/ link:\n%s", content)
+	if !strings.Contains(content, "- [repoB](repoB/)") {
+		t.Errorf("pending repoB missing realm-relative repo link:\n%s", content)
 	}
 	if !strings.Contains(content, "[repoB]") {
 		t.Errorf("pending repoB missing [repoB] link text:\n%s", content)
-	}
-}
-
-func TestScan_MembersSectionLinksSummarized(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
-
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	// Manually mark repoA as summarized.
-	summaryPath := filepath.Join(root, "wiki", "repos", "repoA.md")
-	if err := os.MkdirAll(filepath.Dir(summaryPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(summaryPath, []byte("# repoA summary\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	content := readIndexMD(t, root)
-	content = strings.ReplaceAll(content, `status="pending"`, `status="summarized" summary="repos/repoA.md"`)
-	if err := os.WriteFile(indexMDPath(root), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("second Scan: %v", err)
-	}
-
-	content = readIndexMD(t, root)
-	// summarized → link to repos/<repo>.md (relative to wiki/index.md → repos/repoA.md)
-	if !strings.Contains(content, "repos/repoA.md") {
-		t.Errorf("summarized repoA missing repos/<repo>.md link:\n%s", content)
-	}
-	if !strings.Contains(content, "[repoA]") {
-		t.Errorf("summarized repoA missing [repoA] link text:\n%s", content)
 	}
 }
 
@@ -1118,140 +829,6 @@ func TestDeriveMemberDescription_ListItemSkipped(t *testing.T) {
 	}
 }
 
-// TestScan_IdempotentWithDescriptions verifies that a third Scan on a fixture
-// with summarized members that have derivable descriptions produces a byte-identical
-// Members section to the second Scan (idempotency extends to description-carrying entries).
-func TestScan_IdempotentWithDescriptions(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
-
-	opts := wiki.Options{Clock: fixedClock()}
-
-	// First scan — scaffolds wiki/.
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	// Create a summary file with a description: frontmatter key.
-	summaryPath := filepath.Join(root, "wiki", "repos", "repoA.md")
-	if err := os.MkdirAll(filepath.Dir(summaryPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(summaryPath, []byte("---\ndescription: Manages user sessions and auth tokens\n---\n\n## Overview\n\nBody text.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Mark as summarized in index.md.
-	content := readIndexMD(t, root)
-	content = strings.ReplaceAll(content, `status="pending"`, `status="summarized" summary="repos/repoA.md"`)
-	if err := os.WriteFile(indexMDPath(root), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Second scan — builds Members section with descriptions.
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("second Scan: %v", err)
-	}
-	after2 := readIndexMD(t, root)
-
-	// Third scan — must produce byte-identical Members section.
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("third Scan: %v", err)
-	}
-	after3 := readIndexMD(t, root)
-
-	if after2 != after3 {
-		t.Errorf("third Scan changed the output — not idempotent\nbefore:\n%s\nafter:\n%s", after2, after3)
-	}
-
-	// Confirm the description is actually present.
-	if !strings.Contains(after3, "Manages user sessions and auth tokens") {
-		t.Errorf("expected description in Members section, got:\n%s", after3)
-	}
-}
-
-// TestBuildMembersSection_OKFListingForm is a table-driven integration test that
-// exercises the OKF §6 listing form of buildMembersSection through a full Scan,
-// verifying that entries carry " - <description>" when derivable, and link-only
-// when no description exists.
-func TestBuildMembersSection_OKFListingForm(t *testing.T) {
-	root := t.TempDir()
-
-	// repoA: git repo + summary with description: frontmatter
-	repoA := makeGitRepo(t, root, "repoA")
-	_ = repoA
-	summaryA := filepath.Join(root, "wiki", "repos", "repoA.md")
-
-	// repoB: git repo + summary with prose Overview (no frontmatter description)
-	repoB := makeGitRepo(t, root, "repoB")
-	_ = repoB
-	summaryB := filepath.Join(root, "wiki", "repos", "repoB.md")
-
-	// repoC: git repo, no summary (pending) — link-only
-	makeGitRepo(t, root, "repoC")
-
-	opts := wiki.Options{Clock: fixedClock()}
-
-	// First scan to scaffold wiki/.
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	// Create summary files after scaffolding.
-	if err := os.MkdirAll(filepath.Dir(summaryA), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(summaryA, []byte("---\ndescription: Auth service — handles tokens and sessions\n---\n\n## Overview\n\nSome body.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(summaryB), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(summaryB, []byte("# repoB\n\n## Overview\n\nBilling and subscription management platform.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Mark repos as summarized in index.md.
-	content := readIndexMD(t, root)
-	content = strings.ReplaceAll(content, `path="repoA" status="pending"`, `path="repoA" status="summarized" summary="repos/repoA.md"`)
-	content = strings.ReplaceAll(content, `path="repoB" status="pending"`, `path="repoB" status="summarized" summary="repos/repoB.md"`)
-	if err := os.WriteFile(indexMDPath(root), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Second scan to regenerate Members section with descriptions.
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("second Scan: %v", err)
-	}
-
-	after := readIndexMD(t, root)
-
-	// repoA: frontmatter description present → link + description.
-	if !strings.Contains(after, "- [repoA](repos/repoA.md) - Auth service") {
-		t.Errorf("repoA Members entry missing description; content:\n%s", after)
-	}
-
-	// repoB: prose Overview sentence → link + description.
-	if !strings.Contains(after, "- [repoB](repos/repoB.md) - Billing and subscription management platform") {
-		t.Errorf("repoB Members entry missing description; content:\n%s", after)
-	}
-
-	// repoC: pending, no summary → link-only (no trailing " - ...").
-	var repoCLine string
-	for _, line := range strings.Split(after, "\n") {
-		if strings.Contains(line, "[repoC]") {
-			repoCLine = line
-			break
-		}
-	}
-	if repoCLine == "" {
-		t.Fatalf("repoC Members entry not found; content:\n%s", after)
-	}
-	if strings.Contains(repoCLine, " - ") {
-		t.Errorf("repoC is pending (no summary) — should be link-only, got: %q", repoCLine)
-	}
-}
-
 // writeWikiIndex creates the docs/wiki/index.md file in dir (new layout).
 func writeWikiIndex(t *testing.T, dir string) {
 	t.Helper()
@@ -1291,9 +868,8 @@ func TestScan_IndexedByNewLayout_LinksToWikiIndex(t *testing.T) {
 	}
 
 	content := readIndexMD(t, root)
-	// Members section for an indexed new-layout member must link to docs/wiki/index.md.
-	if !strings.Contains(content, "docs/wiki/index.md") {
-		t.Errorf("new-layout indexed repoA should link to docs/wiki/index.md; content:\n%s", content)
+	if !strings.Contains(content, "- [repoA](repoA/docs/wiki/index.md)") {
+		t.Errorf("new-layout indexed repoA should link to repoA/docs/wiki/index.md; content:\n%s", content)
 	}
 }
 
@@ -1395,421 +971,151 @@ func TestScan_NewLayoutPreferredOverOld(t *testing.T) {
 	}
 }
 
-// TestScan_MigratesLegacyMemberMarkers verifies that a wiki/index.md carrying
-// the legacy HTML-comment Members section is rewritten to the
-// wiki-member-list XML region on the next Scan: no duplicate "## Members"
-// heading, no leftover comment markers, narrative outside the legacy region
-// preserved, and the migration is idempotent on a subsequent Scan.
-func TestScan_MigratesLegacyMemberMarkers(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
+func TestScan_MigratesLocalLegacyBucketRegistrations(t *testing.T) {
+	for _, registry := range []string{
+		"<wiki-buckets declined=\"true\">\n</wiki-buckets>",
+		"<wiki-buckets>\n<bucket name=\"research\" path=\"research\"/>\n</wiki-buckets>",
+	} {
+		t.Run(registry, func(t *testing.T) {
+			root := t.TempDir()
+			legacy := "# Historical realm\n\n" + registry + "\n\nLeave these notes here.\n"
+			writeFile(t, root, "wiki/index.md", legacy)
+			writeFile(t, root, "research/note.md", "# Note\n")
+			const authored = "# Our realm\n\nKeep these notes here.\n"
+			writeFile(t, root, "index.md", authored)
 
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	after1 := readIndexMD(t, root)
-	idx := strings.Index(after1, "<wiki-member-list>")
-	if idx == -1 {
-		t.Fatalf("expected <wiki-member-list> region after first scan:\n%s", after1)
-	}
-	// Everything before the region (the <wiki-scan> block + narrative) stands
-	// in for what a pre-migration realm looked like; splice in a legacy
-	// comment-delimited Members section plus trailing narrative in its place.
-	prefix := strings.TrimRight(after1[:idx], "\n")
-	legacyContent := prefix + "\n\n" +
-		"## Members\n\n" +
-		"<!-- wiki-members:start -->\n" +
-		"- [repoA](../repoA/)\n" +
-		"<!-- wiki-members:end -->\n\n" +
-		"## Trailer\n\nNarrative after the legacy section.\n"
-	if err := os.WriteFile(indexMDPath(root), []byte(legacyContent), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("migration Scan: %v", err)
-	}
-
-	migrated := readIndexMD(t, root)
-	if strings.Contains(migrated, "<!-- wiki-members:start -->") || strings.Contains(migrated, "<!-- wiki-members:end -->") {
-		t.Errorf("legacy comment markers must be gone after migration:\n%s", migrated)
-	}
-	if !strings.Contains(migrated, "<wiki-member-list>") {
-		t.Errorf("migrated index.md missing <wiki-member-list> region:\n%s", migrated)
-	}
-	if got := strings.Count(migrated, "## Members"); got != 1 {
-		t.Errorf("migrated index.md must carry exactly one ## Members heading, got %d:\n%s", got, migrated)
-	}
-	if !strings.Contains(migrated, "Narrative after the legacy section.") {
-		t.Errorf("narrative outside the legacy region must be preserved:\n%s", migrated)
-	}
-
-	// Ordering: migration must relocate the region IN PLACE, not excise-then-
-	// append. The realm narrative that precedes the legacy block must stay
-	// before the migrated region, and the "## Trailer" narrative that
-	// followed the legacy block must stay after it — never reordered to
-	// precede the migrated region because spliceManagedRegion mistook it for
-	// absent and appended a fresh copy at EOF.
-	overviewIdx := strings.Index(migrated, "## Realm overview")
-	memberIdx := strings.Index(migrated, "<wiki-member-list>")
-	trailerIdx := strings.Index(migrated, "## Trailer")
-	if overviewIdx == -1 || memberIdx == -1 || trailerIdx == -1 {
-		t.Fatalf("expected all three markers present: overview=%d member=%d trailer=%d\n%s", overviewIdx, memberIdx, trailerIdx, migrated)
-	}
-	if overviewIdx > memberIdx {
-		t.Errorf("pre-region narrative must stay before the migrated region: overview at %d, region at %d:\n%s", overviewIdx, memberIdx, migrated)
-	}
-	if memberIdx > trailerIdx {
-		t.Errorf("migrated region must stay in place, before the post-region narrative — got reordered: region at %d, trailer at %d:\n%s", memberIdx, trailerIdx, migrated)
-	}
-
-	// Idempotent: a second Scan with no member-set change must not re-trigger
-	// the migration path (no legacy markers left to find) and must produce a
-	// byte-identical file.
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("second Scan: %v", err)
-	}
-	afterSecond := readIndexMD(t, root)
-	if afterSecond != migrated {
-		t.Errorf("migration must be idempotent — second Scan changed the file\nfirst:\n%s\nsecond:\n%s", migrated, afterSecond)
+			for range 2 {
+				if _, err := wiki.Scan(root, wiki.Options{Clock: fixedClock()}); err != nil {
+					t.Fatal(err)
+				}
+				got := readIndexMD(t, root)
+				if !strings.HasPrefix(got, authored) || strings.Count(got, registry) != 1 || strings.Contains(got, "Leave these notes here") {
+					t.Fatalf("expected only the previous registration block to carry forward:\n%s", got)
+				}
+				if strings.Contains(registry, `name="research"`) && !strings.Contains(got, "- [research](research/index.md)") {
+					t.Fatalf("realm-relative bucket listing missing:\n%s", got)
+				}
+				if got := readFileContent(t, filepath.Join(root, "wiki", "index.md")); got != legacy {
+					t.Fatalf("legacy index changed:\n%s", got)
+				}
+			}
+		})
 	}
 }
 
-// TestScan_MigratesLegacyMemberMarkers_BlankLineBoundary asserts the exact
-// boundary bytes on both sides of the migrated <wiki-member-list> region —
-// not just index ordering. The legacy "## Members" heading follows the
-// preceding narrative with a SINGLE newline (no blank line) — the L2
-// leading-boundary sub-case: spliceRegionAt must pad it to a blank line, not
-// merely preserve whatever whitespace it finds. A missing blank line on the
-// trailing side lets "## Trailer" get absorbed into the preceding HTML block
-// under CommonMark, rendering as literal text instead of a heading; this
-// must never regress either.
-func TestScan_MigratesLegacyMemberMarkers_BlankLineBoundary(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
-
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	after1 := readIndexMD(t, root)
-	idx := strings.Index(after1, "<wiki-member-list>")
-	if idx == -1 {
-		t.Fatalf("expected <wiki-member-list> region after first scan:\n%s", after1)
-	}
-	// Single trailing newline — no blank line — before the heading.
-	prefix := strings.TrimRight(after1[:idx], "\n")
-	legacyContent := prefix + "\n" +
-		"## Members\n\n" +
-		"<!-- wiki-members:start -->\n" +
-		"- [repoA](../repoA/)\n" +
-		"<!-- wiki-members:end -->\n\n" +
-		"## Trailer\n\nNarrative after the legacy section.\n"
-	if err := os.WriteFile(indexMDPath(root), []byte(legacyContent), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("migration Scan: %v", err)
-	}
-
-	migrated := readIndexMD(t, root)
-	if !strings.Contains(migrated, "\n\n<wiki-member-list>") {
-		t.Errorf("expected a padded blank-line boundary before <wiki-member-list> (single \\n input must become \\n\\n):\n%s", migrated)
-	}
-	if !strings.Contains(migrated, "</wiki-member-list>\n\n## Trailer") {
-		t.Errorf("expected a blank-line boundary after </wiki-member-list> — \"## Trailer\" would otherwise render as literal text, not a heading:\n%s", migrated)
+func TestLegacyBucketMigrationSkipsUnusableRecords(t *testing.T) {
+	for _, command := range []string{"scan", "bucket add"} {
+		t.Run(command, func(t *testing.T) {
+			root := t.TempDir()
+			target := t.TempDir()
+			if err := os.Symlink(target, filepath.Join(root, "linked")); err != nil {
+				t.Fatal(err)
+			}
+			const legacy = `<wiki-buckets>
+<bucket name="research" path="research"/>
+<bucket name="linked" path="linked"/>
+<bucket name="notes" path="wiki/notes"/>
+</wiki-buckets>
+`
+			writeFile(t, root, "wiki/index.md", legacy)
+			if command == "scan" {
+				if _, err := wiki.Scan(root, wiki.Options{Clock: fixedClock()}); err != nil {
+					t.Fatal(err)
+				}
+			} else if code := wiki.WikiAction([]string{"bucket", "add", "notes"}, t.TempDir(), nil, root, &bytes.Buffer{}, wiki.ActionOptions{}); code != 0 {
+				t.Fatalf("bucket add could not reuse an ineligible registration's name: exit %d", code)
+			}
+			got := readIndexMD(t, root)
+			if !strings.Contains(got, `<bucket name="research" path="research"/>`) ||
+				strings.Contains(got, `<bucket name="linked"`) || strings.Contains(got, `path="wiki/notes"`) {
+				t.Errorf("expected only usable registrations in the root index:\n%s", got)
+			}
+			if original := readFileContent(t, filepath.Join(root, "wiki", "index.md")); original != legacy {
+				t.Errorf("migration changed the legacy registry:\n%s", original)
+			}
+		})
 	}
 }
 
-// TestScan_MigratesLegacyMemberMarkers_NoHeadingLeadingBoundary covers the
-// same L2 leading-boundary padding when NO "## Members" heading precedes the
-// legacy comment markers (bare markers only) — the adjacency-bounded heading
-// lookup in migrateLegacyMemberMarkers must not be the only path that
-// exercises spliceRegionAt's LEAD padding.
-func TestScan_MigratesLegacyMemberMarkers_NoHeadingLeadingBoundary(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
+func TestScan_LegacyRegistryDoesNotOverrideRootAuthority(t *testing.T) {
+	const registry = "<wiki-buckets>\n<bucket name=\"legacy\" path=\"legacy\"/>\n</wiki-buckets>\n"
+	const authored = "# Our realm\n\n"
+	for _, kind := range []string{"linked wiki", "linked index", "malformed registry", "malformed entry", "fenced example", "canonical registry", "prior scan", "bound realm"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			legacyDir := filepath.Join(root, "wiki")
+			legacy := registry
+			canonical := authored
+			opts := wiki.ActionOptions{}
+			switch kind {
+			case "linked wiki", "linked index":
+				backing := t.TempDir()
+				writeFile(t, backing, "index.md", legacy)
+				if kind == "linked wiki" {
+					if err := os.Symlink(backing, legacyDir); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					if err := os.Mkdir(legacyDir, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(filepath.Join(backing, "index.md"), filepath.Join(legacyDir, "index.md")); err != nil {
+						t.Fatal(err)
+					}
+				}
+			default:
+				switch kind {
+				case "malformed registry":
+					legacy = strings.TrimSuffix(legacy, "</wiki-buckets>\n")
+				case "malformed entry":
+					legacy = strings.ReplaceAll(legacy, ` path="legacy"`, "")
+				case "fenced example":
+					legacy = "```markdown\n" + legacy + "```\n"
+				case "canonical registry":
+					canonical += "<wiki-buckets declined=\"true\">\n</wiki-buckets>\n"
+				case "prior scan":
+					canonical += "<wiki-scan root=\"prior\" generated=\"2026-06-06\">\n</wiki-scan>\n"
+				case "bound realm":
+					writeFile(t, root, "private/note.md", "# Private note\n")
+					opts.Buckets = func(string) (wiki.BucketView, error) {
+						return wiki.BucketView{
+							Bound:   true,
+							Private: []wiki.BucketEntry{{Name: "private", Path: filepath.Join(root, "private")}},
+						}, nil
+					}
+				}
+				writeFile(t, root, "wiki/index.md", legacy)
+			}
+			writeFile(t, root, "index.md", canonical)
+			if kind == "malformed registry" || kind == "malformed entry" {
+				if _, err := wiki.Scan(root, wiki.Options{Clock: fixedClock()}); err == nil {
+					t.Fatal("malformed legacy registry was accepted")
+				}
+				if got := readIndexMD(t, root); got != canonical {
+					t.Fatalf("a failed migration changed the root index:\n%s", got)
+				}
+				if got := readFileContent(t, filepath.Join(legacyDir, "index.md")); got != legacy {
+					t.Fatalf("a failed migration changed the legacy index:\n%s", got)
+				}
+				return
+			}
 
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	after1 := readIndexMD(t, root)
-	idx := strings.Index(after1, "<wiki-member-list>")
-	if idx == -1 {
-		t.Fatalf("expected <wiki-member-list> region after first scan:\n%s", after1)
-	}
-	prefix := strings.TrimRight(after1[:idx], "\n")
-	legacyContent := prefix + "\n" +
-		"<!-- wiki-members:start -->\n" +
-		"- [repoA](../repoA/)\n" +
-		"<!-- wiki-members:end -->\n\n" +
-		"## Trailer\n\nNarrative after the legacy section.\n"
-	if err := os.WriteFile(indexMDPath(root), []byte(legacyContent), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("migration Scan: %v", err)
-	}
-
-	migrated := readIndexMD(t, root)
-	if !strings.Contains(migrated, "\n\n<wiki-member-list>") {
-		t.Errorf("expected a padded blank-line boundary before <wiki-member-list> with no heading present:\n%s", migrated)
-	}
-	if got := strings.Count(migrated, "## Members"); got != 1 {
-		t.Errorf("migrated index.md must carry exactly one ## Members heading (the region's own), got %d:\n%s", got, migrated)
-	}
-}
-
-// TestScan_MigratesLegacyMemberMarkers_EOFBoundary verifies that when the
-// legacy Members section is the very last thing in the file, migration ends
-// the document with exactly one trailing newline — never no-newline-at-EOF,
-// never a trailing blank line.
-func TestScan_MigratesLegacyMemberMarkers_EOFBoundary(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
-
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	after1 := readIndexMD(t, root)
-	idx := strings.Index(after1, "<wiki-member-list>")
-	if idx == -1 {
-		t.Fatalf("expected <wiki-member-list> region after first scan:\n%s", after1)
-	}
-	prefix := strings.TrimRight(after1[:idx], "\n")
-	legacyContent := prefix + "\n\n" +
-		"## Members\n\n" +
-		"<!-- wiki-members:start -->\n" +
-		"- [repoA](../repoA/)\n" +
-		"<!-- wiki-members:end -->\n"
-	if err := os.WriteFile(indexMDPath(root), []byte(legacyContent), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("migration Scan: %v", err)
-	}
-
-	migrated := readIndexMD(t, root)
-	if !strings.HasSuffix(migrated, "\n") {
-		t.Fatalf("expected file to end in a newline:\n%q", migrated)
-	}
-	if strings.HasSuffix(migrated, "\n\n") {
-		t.Errorf("expected exactly one trailing newline at EOF, not a trailing blank line:\n%q", migrated)
-	}
-	lastTagIdx := strings.LastIndex(migrated, "</wiki-member-list>")
-	if lastTagIdx == -1 {
-		t.Fatalf("missing </wiki-member-list> close tag:\n%s", migrated)
-	}
-	if got := migrated[lastTagIdx+len("</wiki-member-list>"):]; got != "\n" {
-		t.Errorf("expected exactly \"\\n\" after the close tag at EOF, got %q", got)
-	}
-}
-
-// TestScan_MigratesLegacyMemberMarkers_ProseBetweenHeadingAndMarkerSurvives
-// verifies the H2 adjacency guard: when a user typed prose between a
-// "## Members" heading and the legacy start marker (non-adjacent), that
-// prose — and the heading — must survive migration untouched. Absorbing a
-// non-adjacent heading into the relocated span would silently delete user
-// content; a transient duplicate "## Members" heading is the accepted
-// tradeoff instead.
-func TestScan_MigratesLegacyMemberMarkers_ProseBetweenHeadingAndMarkerSurvives(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
-
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	after1 := readIndexMD(t, root)
-	idx := strings.Index(after1, "<wiki-member-list>")
-	if idx == -1 {
-		t.Fatalf("expected <wiki-member-list> region after first scan:\n%s", after1)
-	}
-	prefix := strings.TrimRight(after1[:idx], "\n")
-	legacyContent := prefix + "\n\n" +
-		"## Members\n\n" +
-		"Some hand-written prose the user typed between the heading and the legacy markers.\n\n" +
-		"<!-- wiki-members:start -->\n" +
-		"- [repoA](../repoA/)\n" +
-		"<!-- wiki-members:end -->\n\n" +
-		"## Trailer\n\nNarrative after the legacy section.\n"
-	if err := os.WriteFile(indexMDPath(root), []byte(legacyContent), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("migration Scan: %v", err)
-	}
-
-	migrated := readIndexMD(t, root)
-	if !strings.Contains(migrated, "Some hand-written prose the user typed between the heading and the legacy markers.") {
-		t.Errorf("prose between the heading and the legacy marker must survive migration:\n%s", migrated)
-	}
-	if !strings.Contains(migrated, "## Members\n\nSome hand-written prose") {
-		t.Errorf("the non-adjacent heading must stay in place, immediately followed by the user's prose:\n%s", migrated)
-	}
-}
-
-// TestScan_UnpairedLegacyStartMarkerSkipsMembersWrite verifies that a legacy
-// start marker with no matching end marker leaves the file byte-for-byte
-// untouched (no half-migration, no fresh region appended at EOF) and the
-// members write is skipped this scan.
-func TestScan_UnpairedLegacyStartMarkerSkipsMembersWrite(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
-
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	after1 := readIndexMD(t, root)
-	idx := strings.Index(after1, "<wiki-member-list>")
-	if idx == -1 {
-		t.Fatalf("expected <wiki-member-list> region after first scan:\n%s", after1)
-	}
-	prefix := strings.TrimRight(after1[:idx], "\n")
-	unpaired := prefix + "\n\n" +
-		"## Members\n\n" +
-		"<!-- wiki-members:start -->\n" +
-		"- [repoA](../repoA/)\n"
-	if err := os.WriteFile(indexMDPath(root), []byte(unpaired), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("Scan with unpaired legacy marker: %v", err)
-	}
-
-	afterScan := readIndexMD(t, root)
-	if afterScan != unpaired {
-		t.Errorf("file must be left byte-for-byte untouched when a stray unpaired legacy marker is present\ngot:  %q\nwant: %q", afterScan, unpaired)
-	}
-}
-
-// TestScan_UnpairedLegacyEndMarkerSkipsMembersWrite mirrors the P1 case for
-// the opposite unpaired shape: a legacy end marker with no matching start.
-func TestScan_UnpairedLegacyEndMarkerSkipsMembersWrite(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
-
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	after1 := readIndexMD(t, root)
-	idx := strings.Index(after1, "<wiki-member-list>")
-	if idx == -1 {
-		t.Fatalf("expected <wiki-member-list> region after first scan:\n%s", after1)
-	}
-	prefix := strings.TrimRight(after1[:idx], "\n")
-	unpaired := prefix + "\n\n" +
-		"## Members\n\n" +
-		"- [repoA](../repoA/)\n" +
-		"<!-- wiki-members:end -->\n"
-	if err := os.WriteFile(indexMDPath(root), []byte(unpaired), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("Scan with unpaired legacy marker: %v", err)
-	}
-
-	afterScan := readIndexMD(t, root)
-	if afterScan != unpaired {
-		t.Errorf("file must be left byte-for-byte untouched when a stray unpaired legacy marker is present\ngot:  %q\nwant: %q", afterScan, unpaired)
-	}
-}
-
-// TestScan_PreexistingRegionWithStrayLegacyMarkersNoDuplicate verifies the
-// P3 guard: a document that already has a well-formed <wiki-member-list>
-// region (migration already ran) plus stray leftover legacy comment markers
-// elsewhere must not gain a second region — migration is one-shot.
-func TestScan_PreexistingRegionWithStrayLegacyMarkersNoDuplicate(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
-
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-
-	after1 := readIndexMD(t, root)
-	if !strings.Contains(after1, "<wiki-member-list>") {
-		t.Fatalf("expected <wiki-member-list> region after first scan:\n%s", after1)
-	}
-	// Simulate a user pasting stray, already-superseded legacy markers back
-	// in after a well-formed region already exists.
-	stray := after1 + "\n\n<!-- wiki-members:start -->\n- stray\n<!-- wiki-members:end -->\n"
-	if err := os.WriteFile(indexMDPath(root), []byte(stray), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("Scan with pre-existing region + stray legacy markers: %v", err)
-	}
-
-	afterScan := readIndexMD(t, root)
-	if got := strings.Count(afterScan, "<wiki-member-list>"); got != 1 {
-		t.Errorf("expected exactly one <wiki-member-list> region, got %d:\n%s", got, afterScan)
-	}
-}
-
-// TestScan_MigratesLegacyMemberMarkers_StartOfFileNoLeadingArtifact verifies
-// the L0 start-of-file LEAD case: when the legacy span sits at the very
-// start of the document (nothing precedes it), migration must not introduce
-// a leading blank-line artifact.
-func TestScan_MigratesLegacyMemberMarkers_StartOfFileNoLeadingArtifact(t *testing.T) {
-	root := t.TempDir()
-	makeGitRepo(t, root, "repoA")
-
-	opts := wiki.Options{Clock: fixedClock()}
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("first Scan: %v", err)
-	}
-	after1 := readIndexMD(t, root)
-	idx := strings.Index(after1, "<wiki-member-list>")
-	if idx == -1 {
-		t.Fatalf("expected <wiki-member-list> region after first scan:\n%s", after1)
-	}
-	// tail is the <wiki-scan> block + narrative WITHOUT any wiki-member-list
-	// region — using the full after1 here would trip the P3 guard (a
-	// well-formed region already present) before the LEAD case under test
-	// ever gets exercised.
-	tail := after1[:idx]
-
-	// Put the legacy markers as the very first bytes of the file, followed
-	// by the rest of the already-scanned content (including its own
-	// <wiki-scan> block) — so the next Scan's writeWikiScanBlock replaces
-	// that block in place rather than appending a second one, and the
-	// legacy span stays genuinely at start-of-file.
-	legacyContent := "<!-- wiki-members:start -->\n" +
-		"- [repoA](../repoA/)\n" +
-		"<!-- wiki-members:end -->\n\n" +
-		tail
-	if err := os.WriteFile(indexMDPath(root), []byte(legacyContent), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := wiki.Scan(root, opts); err != nil {
-		t.Fatalf("migration Scan: %v", err)
-	}
-
-	migrated := readIndexMD(t, root)
-	if !strings.HasPrefix(migrated, "<wiki-member-list>") {
-		t.Errorf("region at start-of-file must have no leading blank-line artifact:\n%q", migrated)
+			steering := func() ([]string, error) { return nil, nil }
+			code := wiki.WikiAction([]string{"scan", "--root=" + root}, t.TempDir(), steering, root, &bytes.Buffer{}, opts)
+			if code != 0 {
+				t.Fatalf("scan returned %d", code)
+			}
+			got := readIndexMD(t, root)
+			if !strings.HasPrefix(got, authored) || strings.Contains(got, `name="legacy"`) {
+				t.Fatalf("legacy registrations unexpectedly used:\n%s", got)
+			}
+			if kind == "bound realm" && !strings.Contains(got, "- [private](private/index.md)") {
+				t.Fatalf("bound bucket missing from the root listing:\n%s", got)
+			}
+			if got := readFileContent(t, filepath.Join(legacyDir, "index.md")); got != legacy {
+				t.Fatalf("legacy index changed:\n%s", got)
+			}
+		})
 	}
 }
 
@@ -1843,7 +1149,7 @@ func TestScan_RebuildsBucketIndexesAndSurvivesBrokenBucket(t *testing.T) {
 
 	opts := wiki.Options{Clock: fixedClock()}
 
-	// First scan scaffolds wiki/.
+	// Create the root index before adding registrations.
 	if _, err := wiki.Scan(root, opts); err != nil {
 		t.Fatalf("first Scan: %v", err)
 	}
@@ -1868,12 +1174,12 @@ func TestScan_RebuildsBucketIndexesAndSurvivesBrokenBucket(t *testing.T) {
 
 	after := readIndexMD(t, root)
 	if !strings.Contains(after, "<wiki-member-list>") {
-		t.Errorf("wiki/index.md missing <wiki-member-list> region:\n%s", after)
+		t.Errorf("root index.md missing <wiki-member-list> region:\n%s", after)
 	}
 	if !strings.Contains(after, "<wiki-bucket-list>") {
-		t.Errorf("wiki/index.md missing <wiki-bucket-list> region:\n%s", after)
+		t.Errorf("root index.md missing <wiki-bucket-list> region:\n%s", after)
 	}
-	if !strings.Contains(after, "- [research](../research/index.md) - Research capture bucket") {
+	if !strings.Contains(after, "- [research](research/index.md) - Research capture bucket") {
 		t.Errorf("realm bucket list missing research entry:\n%s", after)
 	}
 

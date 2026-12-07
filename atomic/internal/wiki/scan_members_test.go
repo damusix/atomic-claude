@@ -68,6 +68,21 @@ func TestReadScanMembers_AbsentFile(t *testing.T) {
 	}
 }
 
+func TestReadScanMembersRefusesLinkedIndex(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "shared.md")
+	if err := os.WriteFile(target, []byte("<wiki-scan>\n<repo path=\"remote\" status=\"indexed\"/>\n</wiki-scan>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	indexPath := filepath.Join(dir, "index.md")
+	if err := os.Symlink(target, indexPath); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if members, err := wiki.ReadScanMembers(indexPath); err == nil || len(members) != 0 {
+		t.Fatalf("linked index supplied membership: %v, %v", members, err)
+	}
+}
+
 func TestReadScanMembers_NoBlock(t *testing.T) {
 	dir := t.TempDir()
 	indexPath := filepath.Join(dir, "index.md")

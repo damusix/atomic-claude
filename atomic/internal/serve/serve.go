@@ -27,6 +27,7 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/cliutil"
 	"github.com/damusix/atomic-claude/atomic/internal/codeintel/realm"
 	"github.com/damusix/atomic-claude/atomic/internal/config"
+	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 )
 
 // DisplayScope is the serve-level scope label derived from the realm resolver.
@@ -130,7 +131,6 @@ func RunWithContext(ctx context.Context, opts Options) int {
 		fmt.Fprintf(opts.Stderr, "atomic serve: scope resolve: %v\n", err)
 		return 1
 	}
-	_ = scope // the scope badge is served from /api/status
 
 	// Second call for the full Resolution, which carries RealmRoot. Cheap —
 	// it only reads config files. The error was already surfaced above.
@@ -140,11 +140,15 @@ func RunWithContext(ctx context.Context, opts Options) int {
 	wikiIndexPath := ""
 	if isRealmScope && realmRes.RealmRoot != "" {
 		navRoot = realmRes.RealmRoot
-		wikiIndexPath = filepath.Join(realmRes.RealmRoot, "wiki", "index.md")
+		wikiIndexPath = wiki.RealmIndexPath(navRoot)
 	}
 	// One shared snapshot store: nav, page, rail, and graph-data must observe
 	// and refresh the same realm state, or live-reload shows them disagreeing.
-	store := NewSnapshotStore(navRoot)
+	navDocuments := documentSource{root: navRoot, realm: isRealmScope}
+	targetDocuments := documentSource{root: opts.TargetDir, realm: isRealmScope}
+	store := newSnapshotStore(navRoot, defaultTickInterval, defaultQuietWindow)
+	store.documents = navDocuments
+	store.ensureFresh()
 
 	// The ticker reads this count to skip all work when nobody is listening.
 	eventsRegistry := newSubscriberRegistry()
@@ -167,14 +171,13 @@ func RunWithContext(ctx context.Context, opts Options) int {
 	// /api/page/ serves this for an empty relpath, so the SPA's "/" route never
 	// has to guess the scope.
 	landingRel := "README.md"
-	if isRealmScope && wikiIndexPath != "" {
-		if rel, relErr := filepath.Rel(opts.TargetDir, wikiIndexPath); relErr == nil {
-			landingRel = rel
-		}
+	if scope == DisplayScopeRealm {
+		landingRel = filepath.Base(wikiIndexPath)
 	}
-	mux.Handle("/api/page/", NewAPIPageHandler(opts.TargetDir, store, landingRel))
-	mux.Handle("/api/file/", NewAPIFileHandler(opts.TargetDir))
-	mux.Handle("/api/rail/", NewAPIRailHandler(navRoot, store))
+	// Member page and source requests must not inherit the broader navigation root.
+	mux.Handle("/api/page/", targetDocuments.pageHandler(store, landingRel))
+	mux.Handle("/api/file/", targetDocuments.fileHandler())
+	mux.Handle("/api/rail/", navDocuments.railHandler(store))
 	mux.Handle("/api/nav", NewAPINavHandler(navOpts))
 	// The staleness walk covers the whole realm and /api/nav is the
 	// shell's first request, so warm it here. If it has not finished by the
@@ -182,13 +185,12 @@ func RunWithContext(ctx context.Context, opts Options) int {
 	if isRealmScope && navOpts.StalenessFn == nil {
 		go navStalenessCache.get(navOpts.RealmRoot)
 	}
-	mux.Handle("/api/search/md", NewAPIMdSearchHandler(MdSearchOptions{NavRoot: navRoot}))
+	mux.Handle("/api/search/md", navDocuments.mdSearchAPI())
 	mux.Handle("/api/code/search", NewAPICodeSearchHandler(CodeSearchOptions{
 		RealmRoot:    opts.TargetDir,
 		ClaudeMDPath: opts.ClaudeMDPath,
 	}))
-	mux.Handle("/api/search/stream", NewAPISearchStreamHandler(SearchStreamOptions{
-		NavRoot:      navRoot,
+	mux.Handle("/api/search/stream", navDocuments.searchStreamAPI(SearchStreamOptions{
 		RealmRoot:    opts.TargetDir,
 		ClaudeMDPath: opts.ClaudeMDPath,
 	}))

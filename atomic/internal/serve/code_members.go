@@ -15,7 +15,6 @@ import (
 
 	"github.com/damusix/atomic-claude/atomic/internal/codeintel/realm"
 	"github.com/damusix/atomic-claude/atomic/internal/config"
-	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 )
 
 // memberResolver is embedded by every code handler so member resolution lives
@@ -25,8 +24,7 @@ type memberResolver struct {
 	realmRoot string
 	// claudeMDPath lets realm.Resolve discover federation members.
 	claudeMDPath string
-	// wikiIndexPath locates self-indexed members; empty means
-	// <realmRoot>/wiki/index.md.
+	// wikiIndexPath locates self-indexed members; empty uses the realm index.
 	wikiIndexPath string
 }
 
@@ -36,11 +34,7 @@ func (m memberResolver) members() []codeMember {
 	if err != nil {
 		return nil
 	}
-	wikiIndexPath := m.wikiIndexPath
-	if wikiIndexPath == "" && res.RealmRoot != "" {
-		wikiIndexPath = filepath.Join(res.RealmRoot, "wiki", "index.md")
-	}
-	return discoverCodeMembers(res, m.realmRoot, wikiIndexPath)
+	return discoverCodeMembers(res, m.realmRoot, m.wikiIndexPath)
 }
 
 func (m memberResolver) localDBPath() string {
@@ -82,12 +76,16 @@ func discoverCodeMembers(res realm.Resolution, realmRoot, wikiIndexPath string) 
 		if root == "" {
 			root = realmRoot
 		}
-		prefix := filepath.ToSlash(m.Path)
+		scope := (documentSource{root: root, realm: true}).load()
+		prefix, ok := scope.memberPrefix(m.Path, true)
+		if !ok {
+			return nil
+		}
 		return []codeMember{{
 			Key:    m.Key,
 			Prefix: prefix,
-			Path:   filepath.Join(root, m.Path),
-			DBPath: memberDB(root, m.Path, res.DBPath(m.Key)),
+			Path:   filepath.Join(root, prefix),
+			DBPath: memberDB(root, prefix, res.DBPath(m.Key)),
 		}}
 
 	default:
@@ -103,41 +101,40 @@ func discoverCodeMembers(res realm.Resolution, realmRoot, wikiIndexPath string) 
 // from the wiki scan. A declared member is always listed; a wiki member only
 // when it actually carries an index.
 func realmCodeMembers(res realm.Resolution, realmRoot, wikiIndexPath string) []codeMember {
+	scope := (documentSource{root: realmRoot, realm: true}).load()
 	var out []codeMember
 	seen := make(map[string]bool)
 
 	for _, m := range res.Members {
-		prefix := filepath.ToSlash(m.Path)
+		prefix, ok := scope.memberPrefix(m.Path, true)
+		if !ok {
+			continue
+		}
 		out = append(out, codeMember{
 			Key:    m.Key,
 			Prefix: prefix,
-			Path:   filepath.Join(realmRoot, m.Path),
-			DBPath: memberDB(realmRoot, m.Path, res.DBPath(m.Key)),
+			Path:   filepath.Join(realmRoot, prefix),
+			DBPath: memberDB(realmRoot, prefix, res.DBPath(m.Key)),
 		})
 		seen[prefix] = true
 	}
 
-	if wikiIndexPath != "" {
-		members, err := wiki.ReadScanMembers(wikiIndexPath)
-		if err == nil {
-			for _, m := range members {
-				prefix := filepath.ToSlash(m.Path)
-				if seen[prefix] {
-					continue
-				}
-				db := memberDB(realmRoot, m.Path, "")
-				if db == "" {
-					continue // unindexed and undeclared: noise, not a member
-				}
-				out = append(out, codeMember{
-					Key:    prefix,
-					Prefix: prefix,
-					Path:   filepath.Join(realmRoot, m.Path),
-					DBPath: db,
-				})
-				seen[prefix] = true
-			}
+	for _, m := range scope.readRealmMembers(wikiIndexPath) {
+		prefix, ok := scope.memberPrefix(m.Path, false)
+		if !ok || seen[prefix] {
+			continue
 		}
+		db := memberDB(realmRoot, prefix, "")
+		if db == "" {
+			continue // unindexed and undeclared: noise, not a member
+		}
+		out = append(out, codeMember{
+			Key:    prefix,
+			Prefix: prefix,
+			Path:   filepath.Join(realmRoot, prefix),
+			DBPath: db,
+		})
+		seen[prefix] = true
 	}
 
 	sort.Slice(out, func(i, j int) bool { return out[i].Prefix < out[j].Prefix })

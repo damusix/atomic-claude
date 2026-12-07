@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/damusix/atomic-claude/atomic/internal/codeintel/realm"
-	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 )
 
 // plansRegistry shares plansAggregator instances between /api/plans and
@@ -161,30 +160,26 @@ func plansMembers(scopeRoot, claudeMDPath, wikiIndexPath string) []codeMember {
 		root = scopeRoot
 	}
 
+	scope := (documentSource{root: root, realm: true}).load()
 	out := []codeMember{{Key: "", Prefix: "", Path: root}}
 	seen := map[string]bool{"": true}
 
 	for _, m := range res.Members {
-		prefix := filepath.ToSlash(m.Path)
-		if seen[prefix] {
+		prefix, ok := scope.memberPrefix(m.Path, true)
+		if !ok || seen[prefix] {
 			continue
 		}
-		out = append(out, codeMember{Key: m.Key, Prefix: prefix, Path: filepath.Join(root, m.Path)})
+		out = append(out, codeMember{Key: m.Key, Prefix: prefix, Path: filepath.Join(root, prefix)})
 		seen[prefix] = true
 	}
 
-	if wikiIndexPath == "" {
-		wikiIndexPath = filepath.Join(root, "wiki", "index.md")
-	}
-	if scanned, err := wiki.ReadScanMembers(wikiIndexPath); err == nil {
-		for _, m := range scanned {
-			prefix := filepath.ToSlash(m.Path)
-			if seen[prefix] {
-				continue
-			}
-			out = append(out, codeMember{Key: prefix, Prefix: prefix, Path: filepath.Join(root, m.Path)})
-			seen[prefix] = true
+	for _, m := range scope.readRealmMembers(wikiIndexPath) {
+		prefix, ok := scope.memberPrefix(m.Path, false)
+		if !ok || seen[prefix] {
+			continue
 		}
+		out = append(out, codeMember{Key: prefix, Prefix: prefix, Path: filepath.Join(root, prefix)})
+		seen[prefix] = true
 	}
 
 	sort.Slice(out, func(i, j int) bool { return out[i].Prefix < out[j].Prefix })

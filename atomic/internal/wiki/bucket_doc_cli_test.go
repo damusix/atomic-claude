@@ -1,11 +1,6 @@
 package wiki
 
-// bucket_doc_cli_test.go — tests for the `atomic wiki bucket doc|skill|index`
-// CLI verbs (action.go's wikiBucketDocAction / wikiBucketSkillAction /
-// wikiBucketIndexAction). Exercises the CLI dispatch layer only — the
-// underlying scaffold/index logic (ScaffoldBucketDoc, ScaffoldBucketSkill,
-// RebuildBucketTree, RebuildAllBucketIndexes) is covered by bucketdoc_test.go
-// and bucketindex_test.go.
+// Tests for the atomic wiki bucket doc, skill, and index verbs.
 
 import (
 	"bytes"
@@ -30,9 +25,6 @@ func registerBucketCLI(t *testing.T, root, claudeHome, name string) {
 func TestBucketDoc_HappyPathScaffoldsAndIndexesTheSlug(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	registerBucketCLI(t, root, claudeHome, "research")
 
 	var out bytes.Buffer
@@ -64,9 +56,6 @@ func TestBucketDoc_HappyPathScaffoldsAndIndexesTheSlug(t *testing.T) {
 func TestBucketDoc_ExistingSlugFolderRefusesAndLeavesItUntouched(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	registerBucketCLI(t, root, claudeHome, "research")
 
 	note := filepath.Join(root, "research", "seo", "note.md")
@@ -111,9 +100,6 @@ func TestBucketDoc_ExistingSlugFolderRefusesAndLeavesItUntouched(t *testing.T) {
 func TestBucketDoc_RebuildHardErrorPrintsPathAndExitsNonzero(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	registerBucketCLI(t, root, claudeHome, "research")
 	writeUnreadableAndUnpairedDirs(t, filepath.Join(root, "research"))
 
@@ -134,9 +120,6 @@ func TestBucketDoc_RebuildHardErrorPrintsPathAndExitsNonzero(t *testing.T) {
 func TestBucketDoc_RouterFlagIsUnrecognized(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	registerBucketCLI(t, root, claudeHome, "research")
 
 	var out bytes.Buffer
@@ -152,9 +135,6 @@ func TestBucketDoc_RouterFlagIsUnrecognized(t *testing.T) {
 func TestBucketDoc_UnregisteredBucketRejectedListingNames(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	registerBucketCLI(t, root, claudeHome, "research")
 	registerBucketCLI(t, root, claudeHome, "notes")
 
@@ -172,9 +152,6 @@ func TestBucketDoc_UnregisteredBucketRejectedListingNames(t *testing.T) {
 func TestBucketDoc_MissingArgsUsageError(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	registerBucketCLI(t, root, claudeHome, "research")
 
 	var out bytes.Buffer
@@ -188,9 +165,6 @@ func TestBucketDoc_MissingArgsUsageError(t *testing.T) {
 func TestBucketSkill_WritesFileAndReportsNote(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	registerBucketCLI(t, root, claudeHome, "research")
 
 	var out bytes.Buffer
@@ -214,9 +188,6 @@ func TestBucketSkill_WritesFileAndReportsNote(t *testing.T) {
 func TestBucketSkill_NoOpWhenPresent(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	registerBucketCLI(t, root, claudeHome, "research")
 
 	var first bytes.Buffer
@@ -251,9 +222,6 @@ func TestBucketSkill_NoOpWhenPresent(t *testing.T) {
 func TestBucketSkill_UnregisteredBucketRejected(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 
 	var out bytes.Buffer
 	code := wikiAction([]string{"bucket", "skill", "--root=" + root, "ghost"}, claudeHome, nil, root, &out)
@@ -265,9 +233,6 @@ func TestBucketSkill_UnregisteredBucketRejected(t *testing.T) {
 func TestBucketIndex_AllRebuildsEveryBucketAndRealmList(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	registerBucketCLI(t, root, claudeHome, "research")
 	registerBucketCLI(t, root, claudeHome, "notes")
 	writeBucketCLIFile(t, filepath.Join(root, "research", "seo.md"), "---\ntitle: SEO\ndescription: Technical SEO checklist.\n---\n\nBody.\n")
@@ -296,14 +261,14 @@ func TestBucketIndex_AllRebuildsEveryBucketAndRealmList(t *testing.T) {
 	}
 
 	// Realm <wiki-bucket-list> region rebuilt too.
-	realmData, err := os.ReadFile(filepath.Join(root, "wiki", "index.md"))
+	realmData, err := os.ReadFile(filepath.Join(root, "index.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(realmData), "<wiki-bucket-list>") {
-		t.Errorf("expected <wiki-bucket-list> region in wiki/index.md, got:\n%s", string(realmData))
+		t.Errorf("expected <wiki-bucket-list> region in the realm index, got:\n%s", string(realmData))
 	}
-	if !strings.Contains(string(realmData), "[research]") || !strings.Contains(string(realmData), "[notes]") {
+	if !strings.Contains(string(realmData), "[research](research/index.md)") || !strings.Contains(string(realmData), "[notes](notes/index.md)") {
 		t.Errorf("expected both buckets listed in realm list, got:\n%s", string(realmData))
 	}
 }
@@ -311,9 +276,6 @@ func TestBucketIndex_AllRebuildsEveryBucketAndRealmList(t *testing.T) {
 func TestBucketIndex_SingleBucketReportsCountsAndRebuildsOnlyThatRegion(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	registerBucketCLI(t, root, claudeHome, "research")
 	writeBucketCLIFile(t, filepath.Join(root, "research", "seo.md"), "---\ntitle: SEO\ndescription: Technical SEO checklist.\n---\n\nBody.\n")
 	writeBucketCLIFile(t, filepath.Join(root, "research", "untagged.md"), "No frontmatter here.\n")
@@ -340,9 +302,6 @@ func TestBucketIndex_SingleBucketReportsCountsAndRebuildsOnlyThatRegion(t *testi
 func TestBucketIndex_CountsSumEveryIndexInTheTree(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	registerBucketCLI(t, root, claudeHome, "research")
 	writeBucketCLIFile(t, filepath.Join(root, "research", "seo-audit", "index.md"), "---\ntitle: SEO audit\n---\n")
 	writeBucketCLIFile(t, filepath.Join(root, "research", "seo-audit", "01_raw", "crawl.md"), "---\ntitle: Crawl\n---\n")
@@ -366,9 +325,6 @@ func TestBucketIndex_CountsSumEveryIndexInTheTree(t *testing.T) {
 func TestBucketIndex_HardErrorBesideUnpairedRegion(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	registerBucketCLI(t, root, claudeHome, "research")
 	writeUnreadableAndUnpairedDirs(t, filepath.Join(root, "research"))
 
@@ -381,9 +337,6 @@ func TestBucketIndex_HardErrorBesideUnpairedRegion(t *testing.T) {
 func TestBucketIndex_SingleBucketDoesNotReWalkOrReReportOtherBuckets(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	registerBucketCLI(t, root, claudeHome, "research")
 	registerBucketCLI(t, root, claudeHome, "broken")
 	writeBucketCLIFile(t, filepath.Join(root, "research", "seo.md"), "---\ntitle: SEO\ndescription: Technical SEO checklist.\n---\n\nBody.\n")
@@ -436,12 +389,12 @@ func TestBucketIndex_SingleBucketDoesNotReWalkOrReReportOtherBuckets(t *testing.
 
 	// The realm <wiki-bucket-list> region must still be refreshed, listing
 	// both buckets.
-	realmData, err := os.ReadFile(filepath.Join(root, "wiki", "index.md"))
+	realmData, err := os.ReadFile(filepath.Join(root, "index.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(realmData), "<wiki-bucket-list>") {
-		t.Errorf("expected <wiki-bucket-list> region in wiki/index.md, got:\n%s", string(realmData))
+		t.Errorf("expected <wiki-bucket-list> region in the realm index, got:\n%s", string(realmData))
 	}
 	if !strings.Contains(string(realmData), "[research]") || !strings.Contains(string(realmData), "[broken]") {
 		t.Errorf("expected both buckets listed in realm list, got:\n%s", string(realmData))
@@ -451,9 +404,6 @@ func TestBucketIndex_SingleBucketDoesNotReWalkOrReReportOtherBuckets(t *testing.
 func TestBucketIndex_UnregisteredBucketRejected(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 
 	var out bytes.Buffer
 	code := wikiAction([]string{"bucket", "index", "--root=" + root, "ghost"}, claudeHome, nil, root, &out)
@@ -465,10 +415,7 @@ func TestBucketIndex_UnregisteredBucketRejected(t *testing.T) {
 func TestBucketIndex_NoBucketsIsNoop(t *testing.T) {
 	root := t.TempDir()
 	claudeHome := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeBucketCLIFile(t, filepath.Join(root, "wiki", "index.md"), "# Wiki\n")
+	writeBucketCLIFile(t, filepath.Join(root, "index.md"), "# Wiki\n")
 
 	var out bytes.Buffer
 	code := wikiAction([]string{"bucket", "index", "--root=" + root}, claudeHome, nil, root, &out)

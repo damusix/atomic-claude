@@ -10,6 +10,7 @@ import (
 
 	"github.com/damusix/atomic-claude/atomic/internal/config"
 	"github.com/damusix/atomic-claude/atomic/internal/serve"
+	"github.com/damusix/atomic-claude/atomic/internal/wiki"
 )
 
 // buildMinimalWikiRealm seeds a two-member <wiki-scan> plus one concern, the
@@ -27,7 +28,7 @@ func buildMinimalWikiRealm(t *testing.T) string {
 	}
 
 	indexContent := `<wiki-scan root="/realm" generated="2026-01-01">
-<repo path="alpha" status="summarized" summary="repos/alpha.md"/>
+<repo path="alpha" status="pending"/>
 <repo path="beta" status="pending"/>
 </wiki-scan>
 
@@ -35,7 +36,7 @@ func buildMinimalWikiRealm(t *testing.T) string {
 
 Some narrative.
 `
-	writeFile(t, filepath.Join(wikiDir, "index.md"), indexContent)
+	writeFile(t, wiki.RealmIndexPath(root), indexContent)
 
 	writeFile(t, filepath.Join(wikiDir, "concerns", "foo.md"), "# Foo concern\n")
 
@@ -60,10 +61,10 @@ func buildRepoScope(t *testing.T) string {
 func buildSelfIndexedRealm(t *testing.T, memberPath string) (string, string) {
 	t.Helper()
 	realmRoot := t.TempDir()
-	wikiIndex := filepath.Join(realmRoot, "wiki", "index.md")
+	wikiIndex := wiki.RealmIndexPath(realmRoot)
 	writeFile(t, wikiIndex,
 		"# wiki\n\n<wiki-scan generated=\"2026-01-01\" root=\""+realmRoot+"\">\n"+
-			"<repo path=\""+memberPath+"\" status=\"summarized\" summary=\"wiki/repos/x.md\">\n"+
+			"<repo path=\""+memberPath+"\" status=\"pending\"/>\n"+
 			"</wiki-scan>\n")
 	claudeMDPath := filepath.Join(realmRoot, "CLAUDE.md")
 	buildClaudeMD(t, claudeMDPath, []string{wikiIndex})
@@ -82,13 +83,6 @@ func buildSelfIndexedRealm(t *testing.T, memberPath string) (string, string) {
 // injected seam.
 func TestAPINav_ProductionStalenessPath(t *testing.T) {
 	root := t.TempDir()
-	wikiDir := filepath.Join(root, "wiki")
-
-	for _, sub := range []string{"concerns", "repos"} {
-		if err := os.MkdirAll(filepath.Join(wikiDir, sub), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
 
 	bucketDir := filepath.Join(root, "research")
 	if err := os.MkdirAll(bucketDir, 0o755); err != nil {
@@ -105,13 +99,13 @@ func TestAPINav_ProductionStalenessPath(t *testing.T) {
 <bucket name="research" path="` + bucketDir + `"/>
 </wiki-buckets>
 `
-	writeFile(t, filepath.Join(wikiDir, "index.md"), indexContent)
+	writeFile(t, wiki.RealmIndexPath(root), indexContent)
 
 	// No StalenessFn, so the production path runs.
 	handler := serve.NewAPINavHandler(serve.NavOptions{
 		RealmRoot:     root,
 		IsRealmScope:  true,
-		WikiIndexPath: filepath.Join(wikiDir, "index.md"),
+		WikiIndexPath: wiki.RealmIndexPath(root),
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/nav", nil)
@@ -175,7 +169,7 @@ func TestAPINav_SSETriggeredRequestSkipsStaleness(t *testing.T) {
 	handler := serve.NewAPINavHandler(serve.NavOptions{
 		RealmRoot:     root,
 		IsRealmScope:  true,
-		WikiIndexPath: filepath.Join(root, "wiki", "index.md"),
+		WikiIndexPath: wiki.RealmIndexPath(root),
 		StalenessFn: func(_, _ string) map[string]bool {
 			calls++
 			return map[string]bool{}

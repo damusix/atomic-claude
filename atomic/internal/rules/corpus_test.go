@@ -16,6 +16,7 @@ func TestLoadShipped_ShippedCorpus(t *testing.T) {
 	}
 
 	want := []string{
+		"shipped:rules/business/stated-rules.md",
 		"shipped:rules/python/style.md",
 		"shipped:rules/specs/spec-currency.md",
 		"shipped:rules/typescript/style.md",

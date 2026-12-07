@@ -1,18 +1,9 @@
 ---
 name: atomic-wiki
 description: >
-  Conversational wiki and capture-bucket routing. Fires when the user wants a
-  place, space, or folder for notes, research, tickets, raw dumps, or knowledge
-  capture — checks the <wikis> block in the harness's global steering file; if the cwd is under
-  a registered realm, creates the folder as a bucket via `atomic wiki bucket add`
-  rather than a bare mkdir. Also fires on "add a bucket", "set up a karpathy wiki",
-  "karpathy realm", "set up a wiki for my projects", "add this to my wiki",
-  "wiki this", "what does my wiki know about X", "is my wiki stale".
-  Routes per-scope: repo wikis use references/repo.md pipeline (docs/wiki/);
-  realm wikis use references/realm.md pipeline (wiki/ in a separate repo).
-  Not invoked by other commands — this skill is the conversational entry point
-  for wiki and bucket operations; /refresh-wiki is the synthesis engine.
-  Preloaded by atomic-wiki-inferrer for its references/ pipelines.
+  Conversational routing for registered realm capture buckets, indexing, and
+  queries. Use for notes, research, tickets, and wiki setup or queries.
+  Repo wiki synthesis runs manually through /refresh-wiki.
 ---
 
 <trigger>
@@ -28,74 +19,76 @@ Auto-fires on:
 
 </trigger>
 
-Conversational entry point for wiki and capture-bucket operations. Code writes structure; the model writes meaning.
+Conversational entry point for wiki and capture-bucket operations.
 
 ## Realm resolution
 
-Read the `<wikis>` block in the harness's global steering file (outside the Atomic-owned block, CLI-managed; the block is a projection of the authoritative `~/.atomic/wikis.md`). Each entry is a path to a registered wiki's `index.md`. The realm root is the directory containing `wiki/index.md`.
+Run `atomic where --json` to locate the logical realm root, not the managed checkout. The realm itself is the wiki: its local `index.md` lists member repos and capture buckets. The global `<wikis>` block projects registered realm index paths from `~/.atomic/wikis.md`.
 
-- **cwd under a realm root** → that realm is active. Bucket operations target it.
-- **No registered realm + setup intent** → `atomic wiki scan --root <path>` bootstraps. Ask which folder is the realm root if ambiguous.
+- **Inside a realm**: run bucket commands with `--root <realm-root>`. Check `atomic --repo <realm-root> realm status --json` for a binding and received paths. Diagnose status errors other than an unbound realm.
+- **No registered realm + setup intent**: run `atomic wiki scan --root <realm-root>`. Ask which folder to use only if the intended root is ambiguous.
 
-## Pipeline routing
-
-When a full inference run is needed (refresh, summarize), the `<wiki-type>` tag in the active wiki index picks the pipeline. `<wiki-type>repo</wiki-type>` in `docs/wiki/index.md` runs `/refresh-wiki` against `references/repo.md`. `<wiki-type>realm</wiki-type>` in `wiki/index.md` runs `/refresh-wiki [root]` against `references/realm.md`. Both dispatch `atomic-wiki-inferrer` to execute the pipeline.
-
-The pipeline text lives **only** in the reference files registered as this skill's `references/` — not here, and not duplicated in the agent's system prompt. `atomic-wiki-inferrer` preloads this skill through its `skills:` frontmatter, reads the reference file under the base directory the runtime reports for it, then executes it.
+Repo wiki refresh is manual: `/refresh-wiki` dispatches `atomic-wiki-inferrer` using `references/repo.md`. Realm capture uses the bucket routes below, not a synthesis pipeline.
 
 ## Bucket creation route
 
-When the user wants a folder for notes, tickets, research, or any loose material and the cwd is under a registered realm:
+List usable buckets before registering or writing. A received bucket requires a separate link decision, even if its name matches the request.
 
-1. When the folder already holds material, tell the user that every folder in it will gain an `index.md`. Then run `atomic wiki bucket add <name> --root <realm-root>` — never bare `mkdir`.
-   - Creates `<realm-root>/<name>/index.md` (stub: purpose line + `## Conventions` placeholder).
-   - Splices a `<bucket name="<name>" path="<abs-path>"/>` entry into the `<wiki-buckets>` block in `wiki/index.md`.
-   - Writes a `## Capture surfaces` bullet naming `<bucket>/index.md` to the realm steering file Claude loads (`AGENTS.md` or `CLAUDE.md`), creating the section on the first bucket.
-   - Rebuilds the bucket's indexes: every folder the index walks gets an `index.md` with a `<bucket-docs>` listing.
-2. Drive the meaning-fill: ask the user what the bucket is for, then replace the `<!-- describe what this bucket is for -->` placeholder in the `## Capture surfaces` section of whichever realm steering file holds it (`AGENTS.md` or `CLAUDE.md`) and write the bucket's `index.md` purpose line + `## Conventions` block to match. **Code writes structure; the model writes meaning.**
+The selected bucket must be usable before capture.
 
-Reserved name `wiki` is refused by the binary. If `<wiki-buckets>` carries `declined="true"`, `bucket add` removes the attribute when registering a new bucket.
+```mermaid
+flowchart TD
+    L["wiki bucket list"] --> D{"Usable bucket?"}
+    D -->|yes| I["Read bucket index.md"]
+    D -->|no| R{"Received bucket?"}
+    R -->|yes| P["realm link --dry-run"]
+    R -->|no| A["wiki bucket add"]
+```
+
+- **`wiki bucket list`**: Run `atomic wiki bucket list --root <realm-root>`. In a bound realm, check `atomic realm status` for received but unlinked paths and collisions.
+- **`realm link --dry-run`**: Preview the selected realm-relative path. Link only after the user reviews and trusts it. Stop on a private collision; do not replace or re-register the local bucket.
+- **`wiki bucket add`**: Before indexing an existing folder, tell the user that eligible subfolders will gain `index.md` files. Run `atomic wiki bucket add <name> --root <realm-root>`. It creates missing stubs and rebuilds `<bucket-docs>`. `wiki` is reserved.
+
+Ask for the bucket's purpose and fill its root `index.md` purpose and `## Conventions`.
+
+| Realm | Purpose and registration |
+|---|---|
+| Unbound | `bucket add` registers the path in the root `index.md` and creates a `## Capture surfaces` bullet in `AGENTS.md` or `CLAUDE.md`. Fill its description placeholder. |
+| Bound | `bucket add` registers the bucket privately in `<state-root>/realm-share.toml`. Add a purpose hint only to existing local private notes, if appropriate. Do not expose the private path or purpose in shared wiki, team instructions, or a loader. |
+
+Registering a bucket does not publish it. Promote only on explicit request: preview `atomic realm share --dry-run <bucket>/` and review the folder and registration before approval. A first share needs `--remote <git-url>` for an existing empty remote. To apply `share` or `link` without a prompt, repeat the explicit inputs with `--yes --review <digest>` from the approved preview. Receiving a bucket with `sync` does not link it. Do not `sync` as a side effect of capture.
 
 ## Bucket doc authoring route
 
-When the user wants a new item inside a registered bucket, or asks about a bucket's own conventions:
+When the user wants a new item inside a registered bucket, or asks about a bucket's conventions:
 
-- `atomic wiki bucket doc <bucket> <slug>` scaffolds an item folder: `<bucket>/<slug>/index.md` (six-key frontmatter, `created` pre-stamped) and `<bucket>/<slug>/01_raw/index.md`, the stage that collects source material. Later stages are numbered folders the user adds (`02_findings/`, `10_publish/`). Refuses a slug that names a folder the index skips (`build`, `dist`, `target`, `tmp`, `vendor`). Refuses when `<bucket>/<slug>` already exists; never overwrites.
-- `atomic wiki bucket skill <bucket>` scaffolds `<realm-root>/.claude/skills/<bucket>-management/SKILL.md`, pre-filled with the bucket's purpose line. No-op if the file exists.
-- `atomic wiki bucket index [<bucket>]` walks every folder of one bucket (or every registered bucket when omitted) and rebuilds the `<bucket-docs>` region in each folder's `index.md`, listing its direct files and subfolders, stage folders in numeric order. It also rebuilds the realm `<wiki-bucket-list>` region in `wiki/index.md`. `atomic wiki scan` already runs this as part of its pass. Reach for the verb directly only to force a rebuild outside a scan.
+- `atomic wiki bucket doc <bucket> <slug>` scaffolds `<bucket>/<slug>/index.md` and `<bucket>/<slug>/01_raw/index.md`. Later stages are numbered folders the user adds. It refuses existing targets and skipped folder names.
+- `atomic wiki bucket skill <bucket>` scaffolds `<realm-root>/.claude/skills/<bucket>-management/SKILL.md`, pre-filled with the bucket's purpose. It does nothing if the file exists.
+- `atomic wiki bucket index [<bucket>]` rebuilds `<bucket-docs>` for one bucket, or all usable registrations when omitted. It also updates the local realm's bucket list. `atomic wiki scan` rebuilds eligible bucket indexes too.
 
-To read a bucket, start at its root `index.md` and descend one `index.md` at a time.
-
-See `references/realm.md` for the full frontmatter contract.
+Start at the bucket's root `index.md` and descend one index at a time. See `references/realm.md` for frontmatter and managed regions.
 
 ## Karpathy-wiki setup route
 
 When the user asks to set up a wiki for a folder of projects:
 
-1. Run `atomic wiki scan --root <realm-root>` to scaffold `wiki/` and classify member repos.
-2. Offer bucket names: `research` (raw material lives in each item's `01_raw/` stage), `notes`, and `tickets` are examples; user defines the actual names.
-3. Create each named bucket via `atomic wiki bucket add <name>`.
-4. Fill in meaning for each bucket's `index.md` and `## Capture surfaces` entry.
-5. Point at `/refresh-wiki` for the pass that writes `wiki/repos/` summaries and `wiki/concerns/`.
+1. Run `atomic wiki scan --root <realm-root>` to update the root `index.md` with member repos. The first scan in an older realm carries forward local bucket registrations without moving the old files.
+2. Offer bucket names such as `research`, `notes`, and `tickets`; the user chooses.
+3. Register chosen buckets and fill their purpose using the route above.
 
-Wiki repo commits happen inside `wiki/` — never the realm root.
+## Query and staleness
 
-## Query and staleness route
+- **"what does my wiki know about X"**: Read the realm's root `index.md` and the indexes returned by `atomic wiki bucket list`. Read relevant existing pages and summarize what is present; say if nothing matches.
+- **"is my wiki stale"**: Run `atomic wiki stale --root <realm-root>` and report its output and exit status. If no scan baseline exists, report that and stop. A check is not permission to scan, initialize, or create anything.
 
-- **"what does my wiki know about X"** → read `wiki/index.md`, `wiki/repos/`, `wiki/concerns/`, and each registered bucket's `index.md` for the active realm. Summarize what is present; say explicitly if nothing matches.
-- **"is my wiki stale"** → run `atomic wiki stale --root <realm-root>`. It reports membership drift only. Exit 0 = no drift. Exit 1 = stdout lists `DRIFT added|removed|status` lines. Exit 2 = hard error. Nothing tracks whether a summary or concern is current; `/refresh-wiki [root]` re-authors the ones the user picks.
-
-## Conventions that prevent foot-guns
-
-- `<wiki-scan>` and `<wiki-buckets>` blocks in `wiki/index.md` are code-owned — never hand-edit them.
-- Edit a single summary or concern directly for a small change; run `/refresh-wiki [root]` to re-author several.
+`<wiki-scan>`, `<wiki-member-list>`, `<wiki-buckets>`, and `<wiki-bucket-list>` in the root `index.md` are code-owned. Do not hand-edit them. The realm index is local and cannot be shared.
 
 <constraints>
 
 ## Boundaries
 
-- **Complements /refresh-wiki**: `/refresh-wiki` is the synthesis engine (repo signals refresh, realm repo summaries, concern re-auth, linkify). This skill is the conversational entry point — it registers and describes; `/refresh-wiki` synthesizes.
-- **Not invoked by other commands.**
-- **Never bare mkdir** for capture intent in a registered realm. `atomic wiki bucket add` is the only correct path — it writes the index stub and the registry entry.
+- **Repo refresh**: `/refresh-wiki` synthesizes repo wiki pages only.
+- **Capture**: use `atomic wiki bucket add` for a registered realm, not bare `mkdir`.
+- **Safety**: do not publish or link private or received content without explicit review and approval.
 
 </constraints>

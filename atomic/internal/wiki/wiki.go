@@ -1,26 +1,22 @@
-// Package wiki implements the deterministic core of the atomic wiki feature:
-// repo discovery, classification, scaffold creation, and idempotent
-// <wiki-scan> block writes.
+// Package wiki discovers realm members and maintains their local index.
 package wiki
 
 import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
 
-	"github.com/damusix/atomic-claude/atomic/internal/bundlespec"
 	"github.com/damusix/atomic-claude/atomic/internal/config"
 	"github.com/damusix/atomic-claude/atomic/internal/frontmatter"
-	"github.com/damusix/atomic-claude/atomic/internal/managedfile"
 )
 
 // skipDirs mirrors the skip set in internal/signals/tree.go, plus .worktrees.
@@ -35,20 +31,11 @@ var skipDirs = map[string]bool{
 	".git":         true,
 }
 
-const scanMarkerOpen = "<wiki-scan"
-
-const scanMarkerClose = "</wiki-scan>"
-
-// Legacy HTML-comment boundaries of the ## Members section, superseded by the
-// `wiki-member-list` XML region. Retained only so migrateLegacyMemberMarkers
-// can detect a pre-migration section; no write emits them again.
-const membersMarkerStart = "<!-- wiki-members:start -->"
-const membersMarkerEnd = "<!-- wiki-members:end -->"
-
 // Options configures a Scan run.
 type Options struct {
 	// Clock returns the current time; nil means time.Now().UTC().
-	Clock func() time.Time
+	Clock   func() time.Time
+	buckets BucketView
 }
 
 func (o Options) clock() time.Time {
@@ -71,174 +58,301 @@ type Member struct {
 	SummaryPath string
 }
 
-// Scan discovers repos under root, scaffolds wiki/, and writes wiki/index.md
-// with an idempotent <wiki-scan> block, returning the classified members so
-// callers need no second filesystem walk.
-//
-// Refuses a wiki/ it does not own; see checkCollision.
+// Scan updates the local realm index and rebuilds its registered buckets.
 func Scan(root string, opts Options) ([]Member, error) {
-	wikiDir := filepath.Join(root, "wiki")
-
-	if err := checkCollision(wikiDir); err != nil {
-		return nil, err
+	indexPath := RealmIndexPath(root)
+	existing, err := readRealmIndex(indexPath)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("wiki scan: read index: %w", err)
 	}
-
-	prior, err := parsePriorEntries(filepath.Join(wikiDir, "index.md"))
+	scan, err := findRealmBlock(existing, "wiki-scan")
 	if err != nil {
-		return nil, fmt.Errorf("wiki scan: parse prior entries: %w", err)
+		return nil, fmt.Errorf("wiki scan: %s: %w", indexPath, err)
+	}
+	if scan.end != 0 {
+		if _, err := parseScanBaseline(existing[scan.bodyStart:scan.bodyEnd]); err != nil {
+			return nil, fmt.Errorf("wiki scan: %s: %w", indexPath, err)
+		}
+	}
+	memberList, err := findRealmBlock(existing, "wiki-member-list")
+	if err != nil {
+		return nil, fmt.Errorf("wiki scan: %s: %w", indexPath, err)
+	}
+	bucketList, err := findRealmBlock(existing, "wiki-bucket-list")
+	if err != nil {
+		return nil, fmt.Errorf("wiki scan: %s: %w", indexPath, err)
+	}
+	registry, registryStart, err := bucketRegistryBlock(existing)
+	if err != nil {
+		return nil, fmt.Errorf("wiki scan: %s: %w", indexPath, err)
+	}
+	blocks := []realmIndexBlock{scan, memberList, bucketList, {start: registryStart, end: registryStart + len(registry)}}
+	for i, a := range blocks {
+		for _, b := range blocks[:i] {
+			if a.end > 0 && b.end > 0 && a.start < b.end && b.start < a.end {
+				return nil, fmt.Errorf("wiki scan: overlapping managed blocks in %s", indexPath)
+			}
+		}
 	}
 
-	rawMembers, warns, err := discoverMembers(root, wikiDir)
+	entries := opts.buckets.entries()
+	imported := ""
+	if opts.buckets.Bound {
+		entries = realmBucketEntries(root, entries)
+	} else if registry == "" && scan.end == 0 {
+		legacy, err := readLegacyRealmBucketRegistry(root)
+		if err != nil {
+			return nil, fmt.Errorf("wiki scan: %w", err)
+		}
+		imported, entries = usableLegacyBucketRegistry(root, legacy)
+	} else {
+		entries = realmBucketEntries(root, resolveBucketEntries(root, parseBucketEntries(registry)))
+	}
+
+	rawMembers, warns, err := discoverMembers(root, filepath.Join(root, "wiki"))
 	for _, w := range warns {
 		fmt.Fprintf(os.Stderr, "atomic wiki scan: warning: %s\n", w)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("wiki scan: discover: %w", err)
 	}
+	classified := classifyMembers(root, rawMembers)
 
-	classified := classifyMembers(root, wikiDir, rawMembers, prior)
-
-	if err := scaffold(wikiDir, root); err != nil {
-		return nil, fmt.Errorf("wiki scan: scaffold: %w", err)
+	content := existing
+	if content == "" {
+		content = "## Realm overview\n\nUse this index to find member repos and capture buckets. Keep repository-specific documentation in the member repos.\n"
+	}
+	scanText := buildScanBlock(root, opts.clock().Format("2006-01-02"), classified)
+	memberText := renderManagedRegion(managedRegion{tag: "wiki-member-list", content: buildMembersSection(root, classified)})
+	if scan.end != 0 && memberList.start > scan.start {
+		content = scan.replace(memberList.replace(content, memberText), scanText)
+	} else {
+		content = memberList.replace(scan.replace(content, scanText), memberText)
+	}
+	if imported != "" {
+		content = ensureTrailingBlankLine(content) + imported + "\n"
+	}
+	if content != existing {
+		if err := writeFileAtomic(indexPath, []byte(content)); err != nil {
+			return nil, fmt.Errorf("wiki scan: write index: %w", err)
+		}
 	}
 
-	indexPath := filepath.Join(wikiDir, "index.md")
-	if err := writeWikiScanBlock(indexPath, root, classified, opts); err != nil {
-		return nil, fmt.Errorf("wiki scan: write block: %w", err)
+	_, rebuildErrs := rebuildBucketTrees(entries)
+	if err := rebuildRealmBucketList(root, entries); err != nil {
+		rebuildErrs = append(rebuildErrs, err)
 	}
-
-	if err := writeMembersSection(indexPath, classified); err != nil {
-		return nil, fmt.Errorf("wiki scan: write members section: %w", err)
-	}
-
-	// Non-fatal: a broken bucket region must not block membership.
-	_, rebErrs := RebuildAllBucketIndexes(root, wikiDir)
-	reportTreeErrors("atomic wiki scan: bucket index rebuild", rebErrs)
-
+	reportTreeErrors("atomic wiki scan: bucket index rebuild", rebuildErrs)
 	return classified, nil
 }
 
-// checkCollision refuses an existing wiki/ dir that this tool does not own,
-// i.e. whose index.md carries no <wiki-scan> marker, or is absent and the dir
-// is not exactly what `wiki init --scope realm` writes.
-func checkCollision(wikiDir string) error {
-	if _, err := os.Lstat(wikiDir); os.IsNotExist(err) {
-		return nil
+func readRealmIndex(indexPath string) (string, error) {
+	if _, err := regularWikiFile(indexPath); err != nil {
+		return "", err
 	}
-
-	indexPath := filepath.Join(wikiDir, "index.md")
 	data, err := os.ReadFile(indexPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			if onlyInitScaffold(wikiDir) {
-				return nil
-			}
-			return fmt.Errorf("wiki scan: collision: %s exists but index.md is absent — refusing to overwrite", wikiDir)
-		}
-		return fmt.Errorf("wiki scan: read index.md: %w", err)
-	}
-
-	if !strings.Contains(string(data), scanMarkerOpen) {
-		return fmt.Errorf("wiki scan: collision: %s lacks a <wiki-scan> marker — refusing to overwrite", indexPath)
-	}
-
-	return nil
+	return string(data), err
 }
 
-// onlyInitScaffold reports whether wikiDir holds exactly what InitRealmScope
-// writes in any steering mode, or the lone CLAUDE.md an older install carries.
-func onlyInitScaffold(wikiDir string) bool {
-	entries, err := os.ReadDir(wikiDir)
-	if err != nil || len(entries) == 0 || len(entries) > 2 {
+func readLegacyRealmBucketRegistry(root string) (string, error) {
+	legacy := filepath.Join(root, "wiki")
+	info, err := os.Lstat(legacy)
+	if os.IsNotExist(err) || err == nil && !info.IsDir() {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if isMarkedRealmRoot(legacy) {
+		return "", nil
+	}
+	indexPath := legacyRealmIndexPath(root)
+	info, err = os.Lstat(indexPath)
+	if os.IsNotExist(err) || err == nil && !info.Mode().IsRegular() {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(indexPath)
+	if err != nil {
+		return "", err
+	}
+	block, _, err := bucketRegistryBlock(string(data))
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", indexPath, err)
+	}
+	return block, nil
+}
+
+func bucketRegistryBlock(content string) (string, int, error) {
+	block, err := findRealmBlock(content, "wiki-buckets")
+	if err != nil || block.end == 0 {
+		return "", -1, err
+	}
+	for raw := range strings.Lines(content[block.bodyStart:block.bodyEnd]) {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if _, ok := parseBucketRecord(line); !ok {
+			return "", -1, fmt.Errorf("malformed <wiki-buckets> entry: %q", line)
+		}
+	}
+	return content[block.start:block.end], block.start, nil
+}
+
+type realmIndexBlock struct {
+	start, bodyStart, bodyEnd, end int
+}
+
+func (b realmIndexBlock) replace(document, rendered string) string {
+	if b.end == 0 {
+		return ensureTrailingBlankLine(document) + rendered + "\n"
+	}
+	return document[:b.start] + rendered + document[b.end:]
+}
+
+// Match tag lines outside Markdown examples, retaining offsets to splice only the managed bytes.
+func findRealmBlock(document, tag string) (realmIndexBlock, error) {
+	open, close := "<"+tag, "</"+tag
+	block := realmIndexBlock{start: -1}
+	var fence string
+	inComment := false
+	next := 0
+	for raw := range strings.Lines(document) {
+		offset := next
+		next += len(raw)
+		if strings.HasPrefix(raw, "    ") || strings.HasPrefix(raw, "\t") {
+			continue
+		}
+		line := strings.TrimSpace(raw)
+		if inComment {
+			inComment = !strings.Contains(line, "-->")
+			continue
+		}
+		if fence != "" {
+			if strings.HasPrefix(line, fence) && strings.Trim(line, fence[:1]) == "" {
+				fence = ""
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "<!--") {
+			inComment = !strings.Contains(line, "-->")
+			continue
+		}
+		if len(line) >= 3 && (strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~")) {
+			run := len(line) - len(strings.TrimLeft(line, line[:1]))
+			fence = line[:run]
+			continue
+		}
+
+		switch {
+		case isRealmMarker(line, open):
+			if block.start != -1 || !validRealmOpening(tag, line[len(open):]) {
+				return realmIndexBlock{}, fmt.Errorf("malformed <%s> opening tag", tag)
+			}
+			block.start, block.bodyStart = offset, next
+		case isRealmMarker(line, close):
+			if block.start == -1 || block.end != 0 || line != close+">" {
+				return realmIndexBlock{}, fmt.Errorf("malformed </%s> closing tag", tag)
+			}
+			block.bodyEnd, block.end = offset, offset+len(strings.TrimRight(raw, "\r\n"))
+		}
+	}
+	if block.start != -1 && block.end == 0 {
+		return realmIndexBlock{}, fmt.Errorf("missing </%s>", tag)
+	}
+	return block, nil
+}
+
+func isRealmMarker(line, prefix string) bool {
+	rest, ok := strings.CutPrefix(line, prefix)
+	return ok && (rest == "" || strings.ContainsRune(" \t>/", rune(rest[0])))
+}
+
+func validRealmOpening(tag, rest string) bool {
+	if rest == ">" {
+		return true
+	}
+	attrs, ok := strings.CutSuffix(rest, ">")
+	if !ok {
 		return false
 	}
-	files := make(map[string]string, len(entries))
-	for _, e := range entries {
-		if !e.Type().IsRegular() {
+	switch tag {
+	case "wiki-scan":
+		var root, date bool
+		return realmAttrs(attrs, func(key, value string) bool {
+			switch key {
+			case "root":
+				if !root {
+					root = true
+					return value != ""
+				}
+			case "generated":
+				if !date {
+					date = true
+					return value != ""
+				}
+			}
 			return false
-		}
-		data, err := os.ReadFile(filepath.Join(wikiDir, e.Name()))
-		if err != nil {
-			return false
-		}
-		files[e.Name()] = string(data)
-	}
-
-	steering := bundlespec.ScopeSteering
-	switch len(files) {
-	case 1:
-		return files[steering.ClaudeTarget] == realmSteeringScaffold ||
-			files[steering.ClaudeTarget] == string(managedfile.BracketedBlockDocument([]byte(realmSteeringScaffold))) ||
-			files[steering.Source] == realmSteeringScaffold
-	case 2:
-		return files[steering.Source] == realmSteeringScaffold &&
-			files[steering.ClaudeTarget] == string(steering.LoaderDocument())
+		})
+	case "wiki-buckets":
+		var declined bool
+		return realmAttrs(attrs, func(key, value string) bool {
+			if declined || key != "declined" || value != "true" && value != "false" {
+				return false
+			}
+			declined = true
+			return true
+		})
 	}
 	return false
 }
 
-// priorEntry is one <repo> entry parsed from a previous scan block.
-type priorEntry struct {
-	status      string
-	summaryAttr string // e.g. "repos/repoA.md"
+func recordAttrs(line, tag string, set func(string, string) bool) bool {
+	attrs, ok := strings.CutPrefix(line, "<"+tag)
+	if !ok {
+		return false
+	}
+	attrs, ok = strings.CutSuffix(attrs, "/>")
+	return ok && realmAttrs(attrs, set)
 }
 
-// parsePriorEntries extracts each repo's prior status from index.md's
-// <wiki-scan> block, feeding summarized-preservation in classifyMembers.
-func parsePriorEntries(indexPath string) (map[string]priorEntry, error) {
-	data, err := os.ReadFile(indexPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
+func realmAttrs(attrs string, set func(string, string) bool) bool {
+	for attrs != "" {
+		trimmed := strings.TrimLeft(attrs, " \t")
+		if len(trimmed) == len(attrs) {
+			return false
 		}
-		return nil, err
-	}
-
-	content := string(data)
-	blockContent := extractBlockContent(content)
-	if blockContent == "" {
-		return nil, nil
-	}
-
-	return parseBlockMembers(blockContent), nil
-}
-
-// parseBlockMembers is the read counterpart to the <wiki-scan> block writer.
-func parseBlockMembers(blockContent string) map[string]priorEntry {
-	entries := map[string]priorEntry{}
-	for _, line := range strings.Split(blockContent, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "<repo ") {
-			continue
+		if trimmed == "" {
+			return true
 		}
-		path := attrValue(line, "path")
-		status := attrValue(line, "status")
-		summary := attrValue(line, "summary")
-		if path != "" && status != "" {
-			entries[path] = priorEntry{status: status, summaryAttr: summary}
+		key, rest, ok := strings.Cut(trimmed, "=")
+		if !ok || !strings.HasPrefix(rest, `"`) {
+			return false
 		}
+		token, err := strconv.QuotedPrefix(rest)
+		if err != nil {
+			return false
+		}
+		value, err := strconv.Unquote(token)
+		if err != nil || !set(key, value) {
+			return false
+		}
+		attrs = rest[len(token):]
 	}
-	return entries
+	return true
 }
 
 // extractBlockContent returns the content between <wiki-scan ...> and
 // </wiki-scan>, or "" when the block is absent or malformed.
 func extractBlockContent(content string) string {
-	openIdx := strings.Index(content, scanMarkerOpen)
-	if openIdx == -1 {
+	block, err := findRealmBlock(content, "wiki-scan")
+	if err != nil || block.end == 0 {
 		return ""
 	}
-	closeTagIdx := strings.Index(content[openIdx:], ">")
-	if closeTagIdx == -1 {
-		return ""
-	}
-	afterOpen := openIdx + closeTagIdx + 1
-
-	closeIdx := strings.Index(content[afterOpen:], scanMarkerClose)
-	if closeIdx == -1 {
-		return ""
-	}
-	return content[afterOpen : afterOpen+closeIdx]
+	return content[block.bodyStart:block.bodyEnd]
 }
 
 // attrValue reads an attribute off a tag line: `<repo path="foo"/>`, "path" → "foo".
@@ -526,32 +640,10 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-// classifyMembers derives each member's status, first rule wins:
-//  1. prior "summarized" whose summary file still exists → keep "summarized".
-//  2. docs/wiki/index.md, else legacy <state-root>/project/signals.md → "indexed".
-//     A leftover summary must not demote a repo that has graduated.
-//  3. a summary already on disk under wiki/repos/ → "summarized". Needed
-//     because /refresh-wiki writes summaries after the scan that ordered them.
-//  4. otherwise → "pending".
-func classifyMembers(root, wikiDir string, members []string, prior map[string]priorEntry) []Member {
+func classifyMembers(root string, members []string) []Member {
 	result := make([]Member, 0, len(members))
-
 	for _, rel := range members {
 		absRepo := filepath.Join(root, rel)
-
-		if pe, ok := prior[rel]; ok && pe.status == "summarized" && pe.summaryAttr != "" {
-			summaryAbs := filepath.Join(wikiDir, pe.summaryAttr)
-			if _, err := os.Lstat(summaryAbs); err == nil {
-				result = append(result, Member{
-					Path:        rel,
-					Status:      "summarized",
-					SummaryPath: pe.summaryAttr,
-				})
-				continue
-			}
-			// Summary file gone — fall through to re-derive.
-		}
-
 		if indexAbs := filepath.Join(absRepo, "docs", "wiki", "index.md"); fileExists(indexAbs) {
 			result = append(result, Member{
 				Path:        rel,
@@ -565,15 +657,6 @@ func classifyMembers(root, wikiDir string, members []string, prior map[string]pr
 				Path:        rel,
 				Status:      "indexed",
 				SignalsPath: signalsAbs,
-			})
-			continue
-		}
-
-		if summaryRel := discoverSummary(wikiDir, rel); summaryRel != "" {
-			result = append(result, Member{
-				Path:        rel,
-				Status:      "summarized",
-				SummaryPath: summaryRel,
 			})
 			continue
 		}
@@ -598,115 +681,6 @@ func legacySignals(repo string) string {
 	return ""
 }
 
-// discoverSummary returns the wiki-relative summary path for member rel, or ""
-// when none exists. Summaries are keyed by the member's base name, the same
-// convention memberLinkTarget and /refresh-wiki use: repos/<name>.md, or
-// repos/<name>/ holding at least one .md for a domain-split summary.
-func discoverSummary(wikiDir, rel string) string {
-	name := filepath.Base(rel)
-
-	fileForm := filepath.Join(wikiDir, "repos", name+".md")
-	if _, err := os.Lstat(fileForm); err == nil {
-		return "repos/" + name + ".md"
-	}
-
-	dirForm := filepath.Join(wikiDir, "repos", name)
-	entries, err := os.ReadDir(dirForm)
-	if err != nil {
-		return ""
-	}
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
-			return "repos/" + name + "/"
-		}
-	}
-	return ""
-}
-
-// scaffold creates wiki/ with repos/, concerns/, README.md and a steering pair
-// when it has none, then git-inits it. Nothing existing is overwritten; index.md
-// content is writeWikiScanBlock's job.
-func scaffold(wikiDir, root string) error {
-	for _, sub := range []string{wikiDir, filepath.Join(wikiDir, "repos"), filepath.Join(wikiDir, "concerns")} {
-		if err := os.MkdirAll(sub, 0o755); err != nil {
-			return fmt.Errorf("mkdir %s: %w", sub, err)
-		}
-	}
-
-	// Realm self-reference, so cd'ing straight into the wiki repo auto-loads
-	// index.md at session start. Create-only: reshaping an existing pair is
-	// `atomic repo init` and `atomic update`'s job.
-	if !hasSteeringFiles(wikiDir) {
-		if _, err := InitRealmScope(root); err != nil {
-			// A malformed atomic.toml was already reported as a scan warning and scans
-			// in loader shape; a readable one with a bad steering value fails.
-			if _, _, loadErr := config.LoadRepoConfig(config.RepoConfigPath(root)); loadErr == nil {
-				return fmt.Errorf("init realm CLAUDE.md: %w", err)
-			}
-			if _, _, err := initSteeringPair(wikiDir, realmSteeringScaffold, bundlespec.SteeringLoader); err != nil {
-				return fmt.Errorf("init realm CLAUDE.md: %w", err)
-			}
-		}
-	}
-
-	readmePath := filepath.Join(wikiDir, "README.md")
-	if _, err := os.Lstat(readmePath); os.IsNotExist(err) {
-		readme := buildREADME(root)
-		if err := os.WriteFile(readmePath, []byte(readme), 0o644); err != nil {
-			return fmt.Errorf("write README.md: %w", err)
-		}
-	}
-
-	if !isGitMember(wikiDir) {
-		var stderr strings.Builder
-		cmd := exec.Command("git", "init", wikiDir)
-		cmd.Stdout = nil
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("git init wiki: %w: %s", err, strings.TrimSpace(stderr.String()))
-		}
-	}
-
-	return nil
-}
-
-func buildREADME(root string) string {
-	var sb strings.Builder
-	sb.WriteString("# Project wiki\n\n")
-	sb.WriteString("Cross-repository knowledge layer generated by `atomic wiki scan`.\n\n")
-	fmt.Fprintf(&sb, "**Realm root:** `%s`\n\n", root)
-	sb.WriteString("## How to regenerate\n\n")
-	sb.WriteString("```sh\natomic wiki scan\n```\n\n")
-	sb.WriteString("Or run `/refresh-wiki` in Claude Code.\n\n")
-	sb.WriteString("## Structure\n\n")
-	sb.WriteString("- `index.md` — member registry with `<wiki-scan>` block + narrative\n")
-	sb.WriteString("- `repos/` — per-repo summaries (written by `/refresh-wiki`)\n")
-	sb.WriteString("- `concerns/` — cross-cutting concern documents\n")
-	return sb.String()
-}
-
-// writeWikiScanBlock splices the <wiki-scan> block into index.md, creating the
-// file with a stub narrative when absent. Content outside the block survives
-// byte-for-byte.
-func writeWikiScanBlock(indexPath, root string, members []Member, opts Options) error {
-	date := opts.clock().Format("2006-01-02")
-	block := buildScanBlock(root, date, members)
-
-	existing, err := os.ReadFile(indexPath)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read index.md: %w", err)
-	}
-
-	var newContent string
-	if os.IsNotExist(err) || len(existing) == 0 {
-		newContent = block + "\n" + defaultNarrative()
-	} else {
-		newContent = rewriteScanBlock(string(existing), block)
-	}
-
-	return os.WriteFile(indexPath, []byte(newContent), 0o644)
-}
-
 func buildScanBlock(root, date string, members []Member) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "<wiki-scan root=%q generated=%q>\n", root, date)
@@ -724,145 +698,8 @@ func repoTag(m Member) string {
 	if m.Status == "indexed" && m.SignalsPath != "" {
 		fmt.Fprintf(&sb, ` signals=%q`, m.SignalsPath)
 	}
-	if m.Status == "summarized" && m.SummaryPath != "" {
-		fmt.Fprintf(&sb, ` summary=%q`, m.SummaryPath)
-	}
 	sb.WriteString("/>")
 	return sb.String()
-}
-
-// defaultNarrative is the stub written under the block in a fresh index.md.
-func defaultNarrative() string {
-	return "\n## Realm overview\n\n<!-- Add narrative context about this realm here. -->\n"
-}
-
-// writeMembersSection splices the managed `wiki-member-list` region into
-// indexPath, first relocating any legacy comment-delimited Members section.
-// A stray unpaired legacy marker skips the write for this scan (non-fatal):
-// appending a fresh region beside it would leave an orphan comment and a
-// duplicate member listing for a human to untangle.
-//
-// Link targets are relative to indexPath's directory: indexed → the member's
-// index or signals file, summarized → repos/<repo>.md, pending → ../<repo>/.
-func writeMembersSection(indexPath string, members []Member) error {
-	indexDir := filepath.Dir(indexPath)
-
-	content := buildMembersSection(indexDir, members)
-
-	existing, err := os.ReadFile(indexPath)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read index.md: %w", err)
-	}
-
-	document, skip := migrateLegacyMemberMarkers(string(existing))
-	if skip {
-		fmt.Fprintf(os.Stderr, "atomic wiki scan: %s: unpaired legacy wiki-members marker — skipping members section write; resolve by hand\n", indexPath)
-		return nil
-	}
-
-	newDocument, err := spliceManagedRegion(document, managedRegion{tag: "wiki-member-list", content: content})
-	if err != nil {
-		return fmt.Errorf("splice members section: %w", err)
-	}
-
-	return os.WriteFile(indexPath, []byte(newDocument), 0o644)
-}
-
-// migrateLegacyMemberMarkers relocates the legacy comment-delimited Members
-// region — heading through end marker — onto an empty, well-formed
-// `wiki-member-list` region at the same position. Relocating rather than
-// excising is what lets the caller's immediately following splice fill the
-// body in place, so narrative before and after keeps its order. Boundary
-// whitespace is left entirely to spliceRegionAt.
-//
-// Returns skip=true, content untouched, when a legacy marker is unpaired or
-// reversed — a half-migrated document is worse than a deferred one. An
-// already well-formed region means migration ran; this is one-shot.
-//
-// Detection is line-anchored so prose or a code fence cannot false-match.
-func migrateLegacyMemberMarkers(content string) (string, bool) {
-	if state, _ := findRegion(content, "wiki-member-list"); state == regionWellFormed {
-		return content, false
-	}
-
-	startIdx := findLineAnchored(content, membersMarkerStart)
-	endIdx := findLineAnchored(content, membersMarkerEnd)
-
-	if startIdx == -1 && endIdx == -1 {
-		return content, false
-	}
-	if startIdx == -1 || endIdx == -1 || endIdx < startIdx {
-		return content, true
-	}
-
-	spanEnd := endIdx + len(membersMarkerEnd)
-
-	// Absorb an adjacent "## Members" heading — the region carries its own —
-	// but only across pure whitespace. Prose the user typed between heading
-	// and marker is never deleted, even at the cost of a duplicate heading.
-	spanStart := startIdx
-	if headingIdx := lastLineAnchored(content[:startIdx], "## Members"); headingIdx != -1 {
-		gap := content[headingIdx+len("## Members") : startIdx]
-		if strings.TrimSpace(gap) == "" {
-			spanStart = headingIdx
-		}
-	}
-
-	return spliceRegionAt(content, spanStart, spanEnd, managedRegion{tag: "wiki-member-list"}), false
-}
-
-// lastLineAnchored is findLineAnchored (managedregion.go) returning the
-// rightmost whole-line match instead of the leftmost, or -1.
-func lastLineAnchored(s, line string) int {
-	if strings.HasSuffix(s, "\n"+line) {
-		return len(s) - len(line)
-	}
-	if idx := strings.LastIndex(s, "\n"+line+"\n"); idx != -1 {
-		return idx + 1
-	}
-	if s == line || strings.HasPrefix(s, line+"\n") {
-		return 0
-	}
-	return -1
-}
-
-// deriveSummaryFilePath resolves a member's primary summary file, or "" when
-// there is none. Indexed members have no summary page: they link to signals.md,
-// which carries no consumer-friendly description.
-func deriveSummaryFilePath(indexDir string, m Member) string {
-	switch m.Status {
-	case "summarized":
-		if m.SummaryPath == "" {
-			return ""
-		}
-		abs := filepath.Join(indexDir, m.SummaryPath)
-		info, err := os.Lstat(abs)
-		if err != nil {
-			return ""
-		}
-		if info.IsDir() {
-			// Domain-split summary: index.md, else the first .md.
-			candidate := filepath.Join(abs, "index.md")
-			if _, err := os.Lstat(candidate); err == nil {
-				return candidate
-			}
-			entries, err := os.ReadDir(abs)
-			if err != nil {
-				return ""
-			}
-			for _, e := range entries {
-				if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
-					return filepath.Join(abs, e.Name())
-				}
-			}
-			return ""
-		}
-		return abs
-	case "indexed":
-		return ""
-	default:
-		return ""
-	}
 }
 
 // DeriveMemberDescription reads a summary file and returns a one-line
@@ -1019,89 +856,20 @@ func truncate(s string, n int) string {
 	return strings.TrimRight(cut, " ") + "…"
 }
 
-// buildMembersSection renders the `wiki-member-list` region body: a "## Members"
-// heading plus one OKF §6 line per member, description omitted when none is
-// derivable.
-func buildMembersSection(indexDir string, members []Member) string {
+func buildMembersSection(root string, members []Member) string {
 	var sb strings.Builder
 	sb.WriteString("## Members")
-
 	if len(members) > 0 {
-		sb.WriteString("\n\n")
-		for i, m := range members {
-			if i > 0 {
-				sb.WriteString("\n")
-			}
-			name := filepath.Base(m.Path)
-			target := memberLinkTarget(indexDir, m)
-			summaryFile := deriveSummaryFilePath(indexDir, m)
-			desc := ""
-			if summaryFile != "" {
-				desc = DeriveMemberDescription(summaryFile)
-			}
-			if desc != "" {
-				fmt.Fprintf(&sb, "- [%s](%s) - %s", name, target, desc)
-			} else {
-				fmt.Fprintf(&sb, "- [%s](%s)", name, target)
-			}
-		}
+		sb.WriteString("\n")
 	}
-
-	return sb.String()
-}
-
-// memberLinkTarget computes a member's markdown link target, relative to the
-// index.md directory.
-func memberLinkTarget(indexDir string, m Member) string {
-	switch m.Status {
-	case "indexed":
+	for _, m := range members {
+		target := filepath.ToSlash(m.Path) + "/"
 		if m.SignalsPath != "" {
-			rel, err := filepath.Rel(indexDir, m.SignalsPath)
-			if err == nil {
-				return rel
+			if rel, err := filepath.Rel(root, m.SignalsPath); err == nil {
+				target = filepath.ToSlash(rel)
 			}
 		}
-		return "../" + m.Path + "/docs/wiki/index.md"
-	case "summarized":
-		// SummaryPath is already relative to wiki/.
-		if m.SummaryPath != "" {
-			return m.SummaryPath
-		}
-		return "repos/" + filepath.Base(m.Path) + ".md"
-	default: // "pending"
-		return "../" + m.Path + "/"
+		fmt.Fprintf(&sb, "\n- [%s](%s)", filepath.Base(m.Path), target)
 	}
-}
-
-// rewriteScanBlock replaces the <wiki-scan> block in content, preserving
-// everything outside it byte-for-byte. An absent or malformed open tag appends;
-// a missing close tag truncates from the open tag to EOF.
-func rewriteScanBlock(content, newBlock string) string {
-	openIdx := strings.Index(content, scanMarkerOpen)
-	if openIdx == -1 {
-		result := content
-		if !strings.HasSuffix(result, "\n") {
-			result += "\n"
-		}
-		return result + "\n" + newBlock
-	}
-
-	closeTagIdx := strings.Index(content[openIdx:], ">")
-	if closeTagIdx == -1 {
-		return content + "\n" + newBlock
-	}
-	afterOpenTag := openIdx + closeTagIdx + 1
-
-	closeIdx := strings.Index(content[afterOpenTag:], scanMarkerClose)
-	if closeIdx == -1 {
-		before := content[:openIdx]
-		return before + newBlock
-	}
-
-	blockEnd := afterOpenTag + closeIdx + len(scanMarkerClose)
-
-	before := content[:openIdx]
-	after := content[blockEnd:]
-
-	return before + newBlock + after
+	return sb.String()
 }

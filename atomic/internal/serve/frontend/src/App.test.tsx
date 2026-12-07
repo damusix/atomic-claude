@@ -105,10 +105,10 @@ describe("App routing (Shell mount)", () => {
 
   test("/page/<relpath> resolves to the Page route with the relpath param", async () => {
     mockNav();
-    renderAt("/page/wiki/index.md");
+    renderAt("/page/index.md");
 
     await waitFor(() =>
-      expect(screen.getByText("Page: wiki/index.md")).toBeInTheDocument(),
+      expect(screen.getByText("Page: index.md")).toBeInTheDocument(),
     );
   });
 

@@ -27,8 +27,8 @@ The server shuts down cleanly on SIGINT. It prints the URL on start; under a wil
 
 | Detected shape | Scope | What is served |
 |---------------|-------|----------------|
-| Registered `<wikis>` realm root | **Realm** | Full realm: nav tree (Realm / Repos / Concerns / Buckets / External), graph mode (the whole-realm docs graph, and a code graph per member via a picker), federated code search across all members. The landing page is the realm index (`wiki/index.md`). |
-| Inside a member repo with a wiki | **Member** | Realm nav and realm chrome, rooted at the realm root; code search targets the single member's index. |
+| Realm root | **Realm** | Realm navigation and docs graph, per-member code graphs, and federated code search. The landing page is the root `index.md`; run an explicit scan if the index is missing. |
+| Inside a member repo with a wiki | **Member** | Realm navigation with pages, source access, and code search scoped to the member repo. The landing page is the member's `README.md`. |
 | Bare repo (code index optional) | **Repo** | Pages, plus code intelligence when an index exists — docs-only when absent. No wiki chrome. The landing page is the repo `README.md`. |
 
 The resolved scope reaches the client as `GET /api/status`'s `isRealmScope` field and `GET /api/nav`'s `scope` field, consumed by the Status page and the nav tree.
@@ -38,7 +38,7 @@ The resolved scope reaches the client as `GET /api/status`'s `isRealmScope` fiel
 
 The nav tree, markdown search, the docs graph, and the change-detection fingerprint all walk the same tree and share one exclusion rule.
 
-Skipped: dot-directories, `node_modules`, `vendor`, `tmp`, and anything git ignores. `.claude` and each repository's state root (`.atomic` by default, else the root the [resolution order](/reference/concepts#state-root-resolution-order) picks) are the deliberate exceptions to the dot-directory rule. They hold servable project docs that wiki links cite across members, so skipping them would break valid links.
+The walk skips dot-directories, `node_modules`, `vendor`, `tmp`, and paths Git ignores. `.claude` is an exception to the dot-directory rule. The [resolved state root](/reference/concepts#state-root-resolution-order) can also be an exception where the server allows access to it.
 
 Git-ignored is not on its own enough to skip, because a realm gitignores its member repositories. From the realm's point of view they carry their own history and are disposable, yet they are the very thing a realm exists to serve. An ignored directory is nonetheless walked when it is a repository in its own right (when it holds a `.git` **directory**). This still leaves out a second copy of content already reachable somewhere else:
 
@@ -50,7 +50,11 @@ Git-ignored is not on its own enough to skip, because a realm gitignores its mem
 
 A linked worktree carries `.git` as a file pointing back at the repository it duplicates, which is what tells it apart from a member repo. Before this rule, a repo with eight worktrees showed every doc nine times in nav, search, and the graph.
 
-This governs enumeration only. An ignored file still renders when you navigate to it by path. It does not show up in a listing, a search result, or the graph.
+Git ignore rules govern enumeration only: an ignored file can still render by path if the server allows access to it.
+
+In a bound realm, the server excludes private state from enumeration and rejects direct `GET /api/page/<relpath>` and `GET /api/file/<relpath>` requests for it. The dot-directory exceptions above do not expose that state.
+
+The server presents declared shared folders at their realm-local URLs only while it can verify their link belongs to the binding. For example, a linked bucket opens at `/page/research/index.md`; the managed checkout does not get its own URLs.
 
 ## The interface
 
@@ -156,7 +160,7 @@ Navigation always wins; the selection yields rather than blocks.
 
 The top bar says where the open file lives. On `/plans/:slug/*` in realm scope the breadcrumb reads `plans › <member> › <slug> › <file>`, and after the file a muted `<branch> · <path>` names the checkout on screen. The path is relative to the served root, absolute when the worktree lives outside it. It comes from the same resolution the version picker uses, so the two cannot disagree.
 
-A bundle file renders by its classified kind. `markdown` renders through the existing markdown pipeline. `html` (an `atomic-visual-options` artifact) renders inside an `<iframe>` sandboxed with `allow-scripts` alone. The mock runs its own scripts in an opaque origin and is never injected into the app's own document or stylesheet. `file` renders as a download link with no inline preview.
+A bundle file renders by its classified kind. `markdown` renders through the existing markdown pipeline. `html`, including a visual planning mock, renders inside an `<iframe>` sandboxed with `allow-scripts` alone. The mock runs its own scripts in an opaque origin and is never injected into the app's own document or stylesheet. `file` renders as a download link with no inline preview.
 
 `⌘K` gains a third `source: "plans"` tab alongside `md` and `code`, filtering the already-fetched `/api/plans` payload by title and description client-side; there is no separate plans search endpoint.
 
