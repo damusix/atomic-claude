@@ -23,6 +23,35 @@
 
 - Add the 6.10 to 7.0 upgrade guide, including custom state locations, staged repository moves, and recovery limits.
 
+## [8.0.0](https://github.com/damusix/atomic-claude/compare/v7.0.0...v8.0.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* simplify Atomic workflows
+
+### Features
+
+* **commands:** add /with-subagents ([#359](https://github.com/damusix/atomic-claude/issues/359)) ([9949b12](https://github.com/damusix/atomic-claude/commit/9949b12d621f56dde287e6bb54dc692cd54724ec))
+* **git-discipline:** require proof of work on every PR ([513a60b](https://github.com/damusix/atomic-claude/commit/513a60b703195de39bf5b26d555dbfdb4739a3c7))
+* **git-discipline:** require proof of work on every PR ([#354](https://github.com/damusix/atomic-claude/issues/354)) ([a1d9c8b](https://github.com/damusix/atomic-claude/commit/a1d9c8bf5d216a19ec3d7cb1757424c7fedff86a))
+* **realm:** share selected realm content ([a60d870](https://github.com/damusix/atomic-claude/commit/a60d870e337a5009a420096402b5424448d9251e))
+* **rules:** add docs/business for human-stated rules ([#355](https://github.com/damusix/atomic-claude/issues/355)) ([46e7128](https://github.com/damusix/atomic-claude/commit/46e7128cc79d77ae6ab461c1862862fd0331bb63))
+
+
+### Bug Fixes
+
+* **bus:** recognize OMP session IDs ([1bca39f](https://github.com/damusix/atomic-claude/commit/1bca39f445802045ee2c838b40cbd43ef4a0e884))
+* **harness:** grade omp static scope partial and correct wiki card warning ([#357](https://github.com/damusix/atomic-claude/issues/357)) ([79354ce](https://github.com/damusix/atomic-claude/commit/79354cefa00d2117659c20b06e9eb8f3a4172a4e))
+* **realm:** keep setup guidance personal ([f6602d1](https://github.com/damusix/atomic-claude/commit/f6602d18df9ba9ebb4f897b939fca2c06ff3c57c))
+* **wiki:** clarify the realm index ([4d88223](https://github.com/damusix/atomic-claude/commit/4d88223d03d3cc7743a3802303d18145f2835405))
+* **wiki:** use the realm root as the wiki ([#349](https://github.com/damusix/atomic-claude/issues/349)) ([bf6bb83](https://github.com/damusix/atomic-claude/commit/bf6bb835dc095f755ad3fe300f2e76a2a5208b96))
+
+
+### Code Refactoring
+
+* simplify Atomic workflows ([4f7139c](https://github.com/damusix/atomic-claude/commit/4f7139c775b6d96550d643eaeb5b23da9d6dd4f5))
+
 ## [7.0.0](https://github.com/damusix/atomic-claude/compare/v6.10.0...v7.0.0) (2026-11-18)
 
 
