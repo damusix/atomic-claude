@@ -62,6 +62,18 @@ func referencedSkillCorpus(t *testing.T) *artifacts.Catalog {
 	})}
 }
 
+func TestCommandArgumentHintSurvivesProjection(t *testing.T) {
+	const source = "commands/with-subagents.md"
+	cat := &artifacts.Catalog{Artifacts: []artifacts.Artifact{{
+		ID: "command:" + source, Kind: artifacts.KindCommand, Source: source,
+		Body: []byte("---\nargument-hint: \"[model] [instructions]\"\n---\n\n$ARGUMENTS\n"),
+	}}}
+	got := packageBytes(t, cat, source)
+	if !strings.Contains(got, "argument-hint:") || !strings.Contains(got, "[model] [instructions]") {
+		t.Fatalf("command lost its argument hint:\n%s", got)
+	}
+}
+
 // OMP reads commands and skills from the profile agent root
 // (TestOMPNativeKindDelivery), so enrollment owns them there.
 func TestEnrollWritesCommandsAndSkillsToProfileRoot(t *testing.T) {
