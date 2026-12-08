@@ -1,279 +1,298 @@
-# atomic serve
-
-`atomic serve` starts a local HTTP server that renders a wiki realm (or a single repo) as a navigable, Obsidian-style knowledge graph in the browser. It is a presentation layer for that content: it reads what already exists (wiki summaries, concerns, bucket docs, code-intel indexes) and never writes or re-indexes any of it. The one exception is the bus chat page (`/bus`), which operates `atomic bus` rooms and stays loopback-only regardless of `--host`. See Bus chat below.
-
-The UI is a React single-page app. Go serves a JSON API plus a handful of carried, unreshaped endpoints (`/graph/data`, `/code/graph/data`, `/code/graph/members`, `/events`, `/healthz`). React Router resolves every other path client-side.
+# Server
 
 
-## Usage
+`atomic serve` starts a small website on your own computer, at an address like `http://127.0.0.1:4500`, and opens your project's [wiki](/reference/concepts#repo-wiki) pages and [code graph](/reference/concepts#code-graph) in your browser. A wiki is a folder of Markdown pages that describe the project; the code graph is the map of functions and who calls whom that Atomic builds from your source. Open it to see what the agent reads about your project: pages with their diagrams drawn, links you can click, and any function's callers one click away, instead of raw Markdown in a terminal. It only reads files that already exist; it never writes wiki pages, source files, or config.
+
+
+## What it looks like
+
+
+Examples on this page use Acme Coffee, a fictional shop: the realm `~/acme` holds the example repos `shop-api` (a Python backend) and `shop-web` (a TypeScript storefront), plus six buckets of notes. Run `atomic serve` at the realm root and it prints one line, then keeps running until you press Ctrl+C:
+
+```text
+$ cd ~/acme
+$ atomic serve --port 4371
+http://127.0.0.1:4371
+```
+
+Open that address. This is `checkout.md`, a page of the `shop-api` wiki, with the page's type, description, links, and table of contents in the right column, and its flowchart drawn in the page:
+
+![The shop-api wiki page checkout.md in atomic serve: the page text and a flowchart of the checkout call chain in the middle, the page's properties and relationship counts in the right column](/images/serve/wiki-page.png)
+
+*The `checkout` page of the `shop-api` wiki, rendered with its diagram.*
+
+Search for a function (`⌘K`, source `code`) or click a source-file link, and a dialog shows its source with its callers, callees, and impact. This is `charge_card` in `shop-api`, with its callers on the right: `place_order`, `refund_order` and a test call it directly, and `main` reaches it through `place_order`:
+
+![The code dialog for charge_card: Python source with line numbers on the left, a list of the functions that call it on the right](/images/serve/code-callers.png)
+
+*`charge_card` and the four callers the code index found, direct and indirect.*
+
+When the repo's code index holds SQL, a Schema view lists each table with its columns and indexes, which tables reference it, and which functions write to it. This is `shop-api`'s `db/schema.sql`, with its five tables; the Read by row under `orders` shows the three tables whose foreign keys point at it:
+
+![The SQL Schema view: a search box, a count of 5 tables, and cards for customers, orders, order_items, payments and refunds with their columns](/images/serve/schema.png)
+
+*The five `shop-api` tables, from `db/schema.sql`.*
+
+All four screenshots come from `atomic serve` run at `~/acme` after `atomic code index`.
+
+In a large repo the whole code graph is a dense cloud of thousands of nodes. To follow one symbol, use search (`⌘K`, source `code`) and the dialog above rather than the full graph.
+
+
+## What each view shows
+
+
+Each view reads files and indexes that already exist on your disk.
+
+```mermaid
+flowchart TD
+    MD["Markdown files<br/>docs/wiki/, README.md"] --> S["atomic serve<br/>127.0.0.1"]
+    IDX["Code index<br/>.atomic/.atomic-index"] --> S
+    WT["Design docs and specs<br/>in every git worktree"] --> S
+    BUS["Bus daemon<br/>atomic bus rooms"] --> S
+    S --> B["Your browser"]
+```
+
+| View | What it shows | Data comes from |
+|---|---|---|
+| **Docs** | A Markdown page with working links, diagrams, and highlighted code | The `.md` files under the directory you serve |
+| **Graph, Docs** | Every page as a node, linked by Markdown links and `[[wikilinks]]` | The same `.md` files |
+| **Graph, Code** | One repo's symbols, linked by calls and imports | The code index (`atomic code index`) |
+| **Code dialog** | A source file, its symbols, and each symbol's callers, callees, and impact | The source file plus the code index |
+| **Schema** | Tables and views with columns, foreign keys, and the routines that write to them | The code index, built from SQL in the repo (no live database connection) |
+| **Plans** | Design docs, specs, and scratchpad bundles | `docs/design/`, `docs/spec/`, and scratchpad folders in every Git worktree |
+| **Message Bus** | Live [`atomic bus`](/reference/bus) rooms | The bus daemon |
+| **External** | Every outbound `http(s)` link, the pages that cite it, and when it first appeared | Links found in the Markdown files |
+
+A repo without a code index still works as a docs browser; the code panels say it is not indexed. Run `atomic code index` in the repo, or press **Reindex** in the Graph or Schema view.
+
+
+## Start the server
+
 
 ```bash
 atomic serve [path] [--port <N>] [--host <addr>] [--open]
 ```
 
-| Flag | Default | Description |
-|------|---------|-------------|
-| `path` | current directory | Wiki realm root, member repo, or bare repo. A relative path is resolved to an absolute one. |
-| `--port` | `4500` | Port to bind. `--port 0` picks a free port and prints the chosen one. |
-| `--host` | `127.0.0.1` | Interface to bind. `0.0.0.0` (or `::`) exposes the server on the LAN and prints every reachable address. Still read-only, still no auth. |
-| `--open` | off | Open the browser automatically after the server starts (best-effort; never fatal). |
-
-The server shuts down cleanly on SIGINT. It prints the URL on start; under a wildcard bind (`--host 0.0.0.0`) it prints the loopback URL plus every reachable LAN address.
-
-
-## Scope resolution
-
-`atomic serve` resolves scope from the `path` argument (or `cwd`) using the same `realm.Resolve` logic as `atomic code`:
-
-| Detected shape | Scope | What is served |
-|---------------|-------|----------------|
-| Realm root | **Realm** | Realm navigation and docs graph, per-member code graphs, and federated code search. The landing page is the root `index.md`; run an explicit scan if the index is missing. |
-| Inside a member repo with a wiki | **Member** | Realm navigation with pages, source access, and code search scoped to the member repo. The landing page is the member's `README.md`. |
-| Bare repo (code index optional) | **Repo** | Pages, plus code intelligence when an index exists — docs-only when absent. No wiki chrome. The landing page is the repo `README.md`. |
-
-The resolved scope reaches the client as `GET /api/status`'s `isRealmScope` field and `GET /api/nav`'s `scope` field, consumed by the Status page and the nav tree.
-
-
-## What gets enumerated
-
-The nav tree, markdown search, the docs graph, and the change-detection fingerprint all walk the same tree and share one exclusion rule.
-
-The walk skips dot-directories, `node_modules`, `vendor`, `tmp`, and paths Git ignores. `.claude` is an exception to the dot-directory rule. The [resolved state root](/reference/concepts#state-root-resolution-order) can also be an exception where the server allows access to it.
-
-Git-ignored is not on its own enough to skip, because a realm gitignores its member repositories. From the realm's point of view they carry their own history and are disposable, yet they are the very thing a realm exists to serve. An ignored directory is nonetheless walked when it is a repository in its own right (when it holds a `.git` **directory**). This still leaves out a second copy of content already reachable somewhere else:
-
-| Ignored path | `.git` entry | Enumerated |
+| Flag | Default | Meaning |
 |---|---|---|
-| a realm's member repo | directory | yes — it is its own repository |
-| `.claude/worktrees/<branch>/` (Claude Code) or `.atomic/worktrees/<branch>/` (other harnesses) | file | no — a second checkout of the same repo |
-| `bin/`, build mirrors, caches | none | no |
+| `path` | current directory | A realm root, a repo inside a realm, or a bare repo. Takes one directory. |
+| `--port` | `4500` | Port to listen on. `--port 0` picks a free port and prints it. |
+| `--host` | `127.0.0.1` | Address to bind. `0.0.0.0` makes the viewer reachable from your network, and the command prints every address it answers on. |
+| `--open` | off | Open the default browser once the server is up. If that fails, the URL is still printed. |
 
-A linked worktree carries `.git` as a file pointing back at the repository it duplicates, which is what tells it apart from a member repo. Before this rule, a repo with eight worktrees showed every doc nine times in nav, search, and the graph.
+Flags can come before or after `path`.
 
-Git ignore rules govern enumeration only: an ignored file can still render by path if the server allows access to it.
+| Result | Exit code |
+|---|---|
+| Server ran until Ctrl+C | `0` |
+| A second directory was given | `2` |
+| The port is taken: `atomic serve: listen 127.0.0.1:4500: listen tcp 127.0.0.1:4500: bind: address already in use` | `1` |
 
-In a bound realm, the server excludes private state from enumeration and rejects direct `GET /api/page/<relpath>` and `GET /api/file/<relpath>` requests for it. The dot-directory exceptions above do not expose that state.
 
-The server presents declared shared folders at their realm-local URLs only while it can verify their link belongs to the binding. For example, a linked bucket opens at `/page/research/index.md`; the managed checkout does not get its own URLs.
+## What it serves for each path
 
-## The interface
 
-The UI is a single persistent shell. Navigating never reloads it; only the focused content and its surrounding context change.
+Serve works out what to show from the directory you point it at:
 
-- **Top bar** — a breadcrumb, a search trigger (`⌘K`), a network-view button that routes to `/graph`, and a light/dark theme toggle.
-- **Left nav** — the collapsible folder tree.
-- **Middle** — the focused page, or graph mode, which holds the whole-realm docs graph and a per-repo code graph behind a nested Docs | Code toggle.
-- **Right rail** — four slots tracking the focused page: its frontmatter properties, its local link graph, its outbound links, and its backlinks.
-- **Code modal** — a source file opens as an overlay: highlighted source on the left, code intelligence on the right.
-
-### Page view (the default)
-
-The middle pane renders the focused markdown page; the right rail shows that page's context. Navigating to another page updates the content, the breadcrumb, and all four rail slots at once.
-
-Markdown is GitHub Flavored, rendered server-side with syntax highlighting. Fenced ` ```mermaid ` blocks render as diagrams. Click one, or tab to its "Open diagram viewer" button, to open it over the page, where scrolling, pinching or `+`/`-` zooms, dragging pans, `0` resets, and Esc closes.
-
-In-page links are resolved against the realm root, not the browser's current URL. Three link forms are supported:
-
-- **Bundle-relative** (`/path/to/page.md`) — a leading slash is resolved against the served root (OKF §5.1 recommended form). When the target exists under root it becomes an in-shell navigable route, exactly like a relative link. This is how cross-links between OKF concept pages (`concerns/`, `repos/`) render.
-- **Relative** (`../concerns/x.md`, `./other.md`) — resolved from the source page's directory.
-- **Obsidian wikilinks** (`[[page]]`, `[[page|alias]]`) — resolved by nearest-then-alphabetical rule; kept for back-compat tolerance.
-
-A markdown page or folder navigates in-shell, so clicking never reloads the app or loses your place; a source file opens the code modal instead. External `http(s)` links open in a new tab, and `#anchor` links or anything that would escape the realm are left untouched. A link to a page that does not exist still routes in-shell, landing on a "not found" view rather than a dead URL.
-
-### Right rail
-
-Four panels track the focused page:
-
-- **Properties** — frontmatter as a table, hidden when the page has none. A `resource:` key, or any property whose value is a URL, renders as a clickable link.
-- **This-page graph** — the page's depth-1 link neighborhood as a compact mini-graph, colored by type.
-- **OUT links** — outbound links, annotated broken / ambiguous / external. Links to source files open the code modal.
-- **IN links** — backlinks, with an orphan note when nothing links here.
-
-Links come from both markdown links `[text](path)` and Obsidian wikilinks `[[page]]` / `[[page|alias]]`, ignoring fenced code. A wikilink resolves nearest-then-alphabetical, and an ambiguous resolution is surfaced rather than silently picked.
-
-### Graph mode
-
-The `[ page | system ]` toggle swaps the middle pane into graph mode and collapses the right rail. Graph mode holds two views behind a nested **Docs | Code** toggle: the whole-realm docs graph, and a per-repo code graph.
-
-Both views run on the same GPU-simulated engine, so everything below behaves identically in each; only the data differs.
-
-The layout is a continuous physics simulation, not a one-shot pass. It settles and pauses on first open, and the settled positions are cached, so reopening an unchanged graph replays the same layout instantly with no visible motion. The code graph's cache is keyed to that repo's index fingerprint, so re-indexing never replays a stale layout against fresh data.
-
-**Interaction is Shift-gated.** With no modifier the pointer is a camera: drag pans, even over dense clusters, scroll zooms, and a click on a node opens it. Holding Shift makes the graph itself interactive, so hovering highlights a node's neighborhood and shows a preview card, and dragging moves the node and saves its new position. A corner hint names the gesture.
-
-- **Shift-click pins** a node's neighborhood highlight so it survives mouse-out and releasing Shift, which is what makes studying a node's relationships hands-free. A second Shift-click opens the node. The pin clears on a background click, on pinning another node, or when the legend hides that node's type.
-- **The legend filters.** Each chip names a type and its count of visible nodes, and clicking one toggles that type off. Hide repos to see only concerns and the edges between them.
-- **Labels and sizes track zoom.** Labels fade in as you zoom in and out as you zoom out. Node size scales with how connected a node is, shrinking toward a floor as you pull back. A fitted view of a dense graph therefore reads as structure rather than a solid mass. A hovered node always shows its label.
-
-What differs between the two:
-
-| | Docs graph | Code graph |
+| You point at | You get | Landing page |
 |---|---|---|
-| Nodes | pages, colored by concept type | symbols, colored by kind |
-| Edges | markdown links, wikilinks | `contains` (faint), `calls`, `imports`, all others as one tier |
-| Shift-hover card | title, description, snippet | name, kind, `file:line` |
-| Opening a node | the page, inline over the dimmed graph | the code-explorer view for that symbol |
-| Scope | the whole realm at once | one repo, chosen with a member picker |
+| A realm root | The realm's pages and graph, a code graph per member repo, and code search across all members | The realm's `index.md`. If it is missing, run `atomic wiki scan` first. |
+| A repo inside a realm | The same shell, with pages, source, and code search for that repo | The repo's `README.md` |
+| Any other repo | Pages, plus code intelligence when the repo has a code index | The repo's `README.md` |
 
-A page's concept type comes from frontmatter `type:` first, then a path convention (`repos/`, `concerns/`), then `page` as the default.
+Pointed at `~/acme`, serve opens the realm homepage, `index.md`, which lists the member repos and the six buckets:
 
-Opening a docs node shows the page in a modal over the dimmed graph rather than navigating away, with an "Open full page →" button for more context. Graph state survives throughout. The selected view lives in the URL, so a link to a specific graph reopens that same one. In a realm the selected member is the browser-held repo pick shared with Schema and Plans (see Plans below), never part of the URL.
+![The Acme realm homepage in atomic serve: a Members list with shop-api and shop-web, and a Buckets list with content-ideas, facts, images, people, research and tickets, each with its description](/images/serve/realm.png)
 
-There is one code graph per repo and no merged cross-repo graph, the same federation-not-merging boundary federated code search follows. A repo with no index shows a message naming `atomic code index` rather than an empty pane.
+*The Acme realm homepage.*
 
-**WebGL2 is required** for graph mode, in both views. Without it the toggle says so instead of showing a blank pane or a stuck spinner. The rail's mini-graph needs no WebGL2 and works in any browser.
+What is listed and what is hidden:
 
-### Code modal
+| Rule | Detail |
+|---|---|
+| Skipped in navigation, search, and the graph | Dot-directories (except `.claude`), `node_modules`, `vendor`, `tmp`, and paths Git ignores |
+| Exception | A realm's member repos, which a realm usually gitignores but which are the content it serves |
+| Linked worktrees of a repo | Skipped, so each document appears once |
+| Git-ignored files | Not listed, but still open if you link to them by path |
+| A realm's private local state | Never listed and cannot be fetched by URL |
+| A shared folder linked into the realm, such as a research bucket | Opens at its realm path, for example `/page/research/index.md` |
 
-Clicking a source-file link (in page content, in the rail, or in a search/code result) opens an Ark UI `Dialog` over the dimmed page:
 
-- **Source** (`GET /api/file/<path>`) — chroma-highlighted, per-line anchors; a `file:line` reference scrolls to the line.
-- **Code intelligence** (`GET /api/code/file?path=<path>`) — the symbols defined in the file, each a chip that drills into its callers, callees, and impact radius. In a realm the file path is mapped to its owning member, that member's own index is opened, and it is queried with the member-relative path. The drill-down links carry a `member=` parameter so callers/callees/impact stay within the same member's index. When the file's repo is not indexed, the modal shows source only with a brief note.
+## The screen
 
-Intel-pane drill actions push onto the modal's back-stack; Back pops the stack and re-syncs the source pane to the popped entry's file/line, deduping same-file hops (scroll-to-line only, no re-fetch). The modal closes on `Esc`, the close button, or a backdrop click, which clears the stack.
+
+The shell never reloads while you move between views.
+
+| Part | What it holds |
+|---|---|
+| **Icon rail** (left edge) | The Browse button opens the folder tree. Below it, one button per view. At the bottom: the light/dark toggle and an About panel with version, uptime, and realm health. |
+| **Top bar** | A breadcrumb with the scope (realm or repo) and branch, a search button (`⌘K`), and a dot showing whether live reload is connected. |
+| **Middle** | The open page or view. |
+| **Right rail** | Details for the open page. |
+
+The folder tree also lists the realm's buckets and an **External** group.
+
+### Docs
+
+
+Pages render as GitHub-flavored Markdown with syntax highlighting. Click a `mermaid` diagram to open it full size, where you can zoom and pan.
+
+| Link style | Result |
+|---|---|
+| Relative (`../research/payment-providers/02_synthesis/comparison.md`), root-relative (`/research/payment-providers/02_synthesis/comparison.md`), or Obsidian `[[wikilink]]` | Resolves against the served root |
+| Markdown link | Opens in place |
+| Source-file link | Opens the code dialog |
+| External link | Opens a new tab |
+
+The right rail has three tabs:
+
+| Tab | Content |
+|---|---|
+| **Overview** | The page's frontmatter, counts of outbound links, backlinks, code files, and unresolved links, the page's headings, and its backlinks |
+| **Links** | Outbound links, marked broken, ambiguous, or external |
+| **Graph** | A small graph of the page and its neighbors |
+
+### Graph
+
+
+The **Graph** view switches between **Docs** (all pages, colored by type) and **Code** (one repo's symbols; pick the repo with the member picker). It needs WebGL2 and says so if the browser lacks it.
+
+| Input | Effect |
+|---|---|
+| Drag, scroll | Pan, zoom |
+| Click a node | Open it |
+| Hold Shift | Hover highlights a node's neighbors and shows a preview, dragging moves the node, Shift-click pins the highlight |
+| Click a type in the legend | Hide or show that type |
+| **Reindex** button (Graph and Schema views) | Rebuilds the chosen repo's code index. Works only from the machine running the server. |
+
+### Schema
+
+
+Shown only when an index has tables or views. Set `[serve] schema` in `.atomic/atomic.toml` to force it on or off:
+
+| `[serve] schema` | Schema view |
+|---|---|
+| unset | Shown when any member's index holds SQL tables or views (checked again every 60 seconds) |
+| `true` | Always shown |
+| `false` | Never shown |
+
+```toml
+[serve]
+schema = true
+```
+
+### Code dialog
+
+
+Clicking a source file, or a code search result, opens a dialog: highlighted source on the left (a `file:line` reference scrolls to the line), and on the right the symbols defined in that file. Click a symbol to see its callers, callees, and what a change to it would affect. Back returns to the previous symbol, and Esc closes the dialog.
 
 ### Plans
 
-The fifth `IconRail` mode, with no scope gate. `/plans` lists every slug's committed docs (`docs/design/<slug>.md`, `docs/spec/<slug>.md`) and its uncommitted scratchpad bundle, aggregated across every git worktree of the repo. A checkout elsewhere on disk still counts, since worktrees are enumerated with `git worktree list --porcelain` rather than a glob over the conventional path. Even a root that is not a git repository, such as a realm root that is a plain directory, counts as one checkout of its own. Its `docs/design`, `docs/spec`, and scratchpad appear the same way. In realm scope, a picker on the page's own title line (repo scope renders none) switches between one member's view at a time; there is no cross-member union. The realm root appears under the realm's name.
 
-The pick is held by the browser, not the URL. One value, shared with the Graph and Schema pickers, is persisted in the `atomic-member` cookie, keyed inside it by the served realm or repo (`realm:<name>` or `repo:<name>`). A rail click, a reload, or a serve of the same realm on another port therefore all land on the same repo. A different realm served later on the same port reads its own entry. Only an explicit pick writes it. A page that cannot show the picked member, such as Graph when that member has no code index, falls back to its first member without changing the pick.
+**Plans** lists every design doc (`docs/design/<slug>.md`), spec (`docs/spec/<slug>.md`), and [scratchpad](/reference/concepts#scratchpad) bundle, combined across every Git worktree of the repo.
 
-The two halves of a row collapse differently, because only one of them ever repeats identically. A committed doc dedups by content SHA. Several worktrees holding byte-identical bytes render as one version, labelled by the checkout on the repository's default branch when one holds it, else by the most recently modified. A scratchpad bundle never dedups. One checkout, one bundle, attributed to the worktree that holds it, because nothing merges it.
+| Situation | What you see |
+|---|---|
+| Identical copies of a document across worktrees | One version |
+| Worktrees differ | A version picker in the right rail chooses a checkout, and the top bar shows which branch and path you are reading |
+| Scratchpad bundles | Never merged: each belongs to the worktree that holds it |
+| HTML mocks in a bundle | Run inside a sandboxed frame |
 
-Opening a slug (`/plans/:slug/*`) renders one file in the middle pane. The right rail carries a version picker and a navigation over the bundle's parts (design, spec, brief, state, followups, findings, options; only the ones present). It also carries the open file's own headings, mirroring how the right rail works for any other page.
-
-The version picker is a type-ahead over checkout names, not a tab strip. A repo with a dozen worktrees would wrap a tab strip into uselessness, and it renders nothing at all when a file has exactly one version. With no picked name, a file opens at its newest version by mtime; the merged version keeps its label and its filled dot and is one keystroke away. A picked name persists as you move between files and is re-resolved against each file's own version set. A bundle file that lives in only one checkout (a `findings/` note from a swarm run on another branch) still opens from any selection. It renders at its newest version by mtime, and the picker updates to name that checkout rather than the request being refused.
-
-Picking a version is a property of reading a file, not of viewing the list. There is no worktree selector above the row list and no page-level version control.
-
-```mermaid
-flowchart TB
-    accTitle: How the Plans page resolves a version when the sticky selection does not hold a file
-    accDescr: Opening a file whose selected checkout does not have it renders that file's default version instead of refusing, and moves the picker to name the checkout now on screen.
-    A["reader opens a file<br/>selected checkout = W"] --> B{"does W hold<br/>this file?"}
-    B -->|yes| C["render W's version<br/>picker still reads W"]
-    B -->|no| D["render this file's default:<br/>newest by mtime"]
-    D --> E["selection := that checkout<br/>picker updates to say so"]
-```
-
-Navigation always wins; the selection yields rather than blocks.
-
-The top bar says where the open file lives. On `/plans/:slug/*` in realm scope the breadcrumb reads `plans › <member> › <slug> › <file>`, and after the file a muted `<branch> · <path>` names the checkout on screen. The path is relative to the served root, absolute when the worktree lives outside it. It comes from the same resolution the version picker uses, so the two cannot disagree.
-
-A bundle file renders by its classified kind. `markdown` renders through the existing markdown pipeline. `html`, including a visual planning mock, renders inside an `<iframe>` sandboxed with `allow-scripts` alone. The mock runs its own scripts in an opaque origin and is never injected into the app's own document or stylesheet. `file` renders as a download link with no inline preview.
-
-`⌘K` gains a third `source: "plans"` tab alongside `md` and `code`, filtering the already-fetched `/api/plans` payload by title and description client-side; there is no separate plans search endpoint.
-
-| Route | Serves |
-|-------|--------|
-| `GET /api/plans[?member=]` | One row per slug — the doc version sets and the attributed scratchpad bundle. No file content travels in this response. |
-| `GET /api/plans/page?worktree=<id>&path=<relpath>[&raw=1]` | A single doc or bundle file, resolved through a worktree id issued by the aggregator. Without `raw`, the same rendered HTML-in-JSON shape `/api/page` returns; with `raw=1`, the file's own content-type and raw bytes. |
-| `GET /api/plans/members` | The member list backing the realm picker — declared and wiki-scanned members, including one with no code index, plus the realm root itself. |
-
-Cross-worktree reads never widen `safeResolve`'s allowed-root set. The client sends an opaque worktree id and a relative path, never a filesystem path, so nothing in the request can influence which roots are reachable. An unknown or stale id is rejected. Every `raw=1` response carries `Content-Security-Policy: sandbox`, with `allow-scripts` added for kind `html` so a bundle mock can run. Its content-type is decided by the aggregator's classified `kind` alone. A sniff may narrow a non-HTML type further but is clamped before it can promote anything to `text/html` or an XML type. The same origin serves the unauthenticated `/api/bus/*` and `/api/code/index` write routes, and a sandboxed frame on the serving machine passes their loopback gate. Every POST route therefore refuses a browser request whose `Origin` is not the server's own (an opaque-origin frame sends `Origin: null`) or whose `Sec-Fetch-Site` is not `same-origin`. CLI callers send neither header and are unaffected.
-
-### Search
-
-`⌘K` (or `Ctrl K`, or `/` when focus is not a text field) opens a command palette with an `md | code | plans` toggle:
-
-- **md** — a literal, case-insensitive search over the served markdown. Results are `file:line` matches with a snippet; selecting one loads that page. The query is only ever a substring, never a path.
-- **code** — symbol search across the code index. Selecting a result opens the code modal at that symbol's file.
-- **plans** — a client-side filter over the slugs the Plans view already holds, by title, description, and slug. Selecting one opens that slug. There is no plans search endpoint; the tab exists so plans never pollute md or code results.
-
-`Enter` opens the full `/search?q=&src=` page: URL-addressable, with `All | Markdown | Code` tabs. Use the palette to jump, the page to browse.
-
-Results stream in rather than landing at once. The markdown block arrives first, then each realm member's code results as that member's index finishes, searched concurrently so one large repo does not hold up the rest. A realm with no code index says so and names `atomic code index` as the fix, instead of sitting blank.
-
-### Federated code search
-
-In realm scope, code search spans every member and groups results under `[key]` headers. A member with no index is skipped with a visible "not indexed" note rather than aborting the others, and `only` / `exclude` filter the member set. In repo or member scope it targets the single index.
-
-Members come from two sources, unioned. Realm federation is a `<code-index>` block in the realm root file Claude loads (`AGENTS.md` under the `agents-md` steering mode, else `CLAUDE.md`), with per-member dbs under `<realm>/.atomic/`; per-member self-indexes are written by a plain `cd <member> && atomic code index`. Code search and the code modal therefore work in any realm whose members were indexed individually, with no federation setup at all.
-
-### SQL schema view
-
-For an index holding tables and views, `/code/schema` renders each with its columns, its foreign-key sources, and the routines that write to it. It is derived from the graph rather than computed on request, which is why there is no `code schema` verb to run.
-
-### External links
-
-The nav's External group lists every outbound `http(s)` URL across the realm: the URL, the pages that cite it, and a first-seen date (git history when available, file mtime otherwise).
-
-### Status
-
-The realm-health view reports wiki membership drift (the `DRIFT` lines from `atomic wiki stale`) alongside code-index health, naming only the repos that need action. A drifted repo also carries a badge in the nav, so this page summarizes rather than being the only signal. `/healthz` is a separate plain-text liveness probe.
+In a realm, a picker on the page switches between member repos. The choice is stored in the browser (cookie `atomic-member`) and shared with Graph and Schema.
 
 
-## Bus chat
+## Search
 
-`/bus` operates `atomic bus` rooms from the browser: you can watch a room's traffic live and speak into it as the operator. You can also end a member's session, close a room, and open the Claude Code session behind any member. The page is titled **Message Bus**, because what it shows is a chat; `bus` alone named the transport rather than the thing on screen. The CLI verb and the Go package are still `bus`.
 
-The room list polls `GET /api/bus/rooms` and shows each room's member count and halted state. Opening a room backfills the transcript from the room's durable log (`GET /api/bus/log`), then follows a live `GET /api/bus/tail` Server-Sent Events stream, deduplicated by envelope id. Each message shows its sender, its kind, and either its addressees or `fyi` for a room-wide status message.
+`⌘K`, `Ctrl+K`, or `/` (outside a text field) opens the search palette. Pick a source with the toggle:
 
-The composer sends as a web member named by position, the same `<realm>-<repo>-web` naming `atomic where` reports, with `kind: human`, so halt blocks agents and never this member. Typing `@` opens a dropdown of the room's members; picking one, or completing a mention with a space, turns it into a removable chip. The textarea grows as you type. Enter sends, Shift+Enter inserts a newline. Halt and resume buttons set and clear the room's halt flag.
+| Source | Searches | Selecting a result |
+|---|---|---|
+| **md** | Markdown text, literal and case-insensitive, up to 50 matches with a snippet | Opens that page |
+| **code** | Symbol names in the code index | Opens the code dialog |
+| **plans** | Titles, descriptions, and slugs of plans | Opens that plan |
 
-Opening a channel with no daemon running starts one, the same auto-spawn `atomic bus join` triggers from a terminal. The read-only requests (`status`, `rooms`, `who`, `log`, `tail`) never spawn a daemon: with none running they report an empty or not-running state instead.
-
-### Ending a session, closing a room
-
-Two controls stop listeners rather than pause them, so both confirm first.
-
-The `×` on a member's chip (`POST /api/bus/end`) evicts that member. It delivers one closing envelope to that member's own stream, drops the membership, and closes the stream, which is what stops the agent's `Monitor`. The room and everyone else in it carry on. The operator's own chip carries no control. Cutting your own listener from the page you are using has no use.
-
-**Close** (`POST /api/bus/close`) ends the room for everyone: every listener is closed and the room is dropped. Unlike halt, there is no resume. The room is gone, and reopening it means joining again.
-
-The eviction envelope reaches only the evicted member. `closing` is read as "the last envelope this stream will ever see". Delivering it to a peer that is staying would leave that peer primed to treat the next daemon restart as a shutdown and stop reconnecting. Peers learn of the departure from the roster. The room log still records the eviction, so it is auditable after the fact.
-
-That envelope alone cannot carry the guarantee, because it travels through the member's bounded channel. The agent most likely to be evicted, one whose reader has stalled, is exactly the one whose buffer is full. The envelope would be dropped, `recv` would see a bare close, and it would reconnect. The daemon therefore refuses a `recv` from an evicted session until it rejoins. Rejoining is the way back in.
-
-The daemon persists its own roster to `~/.atomic/bus-roster.json` after both ops, so a restart does not replay what was removed. An evicted member would otherwise reappear with a dead listener, and a closed room would otherwise come back. `atomic serve` also clears the affected membership from `~/.atomic/bus.json`. The per-session client-side state `atomic bus close` and `end` clean up the same way, so a stale `--host` route or `resume`/`prune` target doesn't outlive the room.
-
-### Session rail
-
-The right rail on `/bus` lists the room's members, each with its `kind` and staleness, plus a chip for its Claude Code session when one is found. Sessions are located by globbing `~/.claude/projects/*/<session-id>.jsonl`. Clicking a chip opens the transcript in a paginated modal, rendered as markdown through the same server-side pipeline as realm pages. The parser tolerates the drift of an internal, unversioned `.jsonl` format: unknown line types are skipped, and long blocks are truncated rather than breaking the render. In a room on a remote host, the rail lists that host's members with no session chips, since each member's transcript is on its own machine.
-
-### Remote rooms
-
-When `~/.atomic/config.toml` carries a `[bus.remotes]` table (see the
-[hosting guide](../guides/bus-hosting.md)), the room list fans out across every configured remote
-alongside the local daemon, in one list tagged by host. Every routing path resolves a remote room
-through the same gateway a CLI `--host` call would use: the one-shot ops, `handleTail`'s SSE stream,
-and `handleRooms`'s fan-out. `handleLog` is the exception. There is no bulk-history wire op (`OpTail`
-is live-only, `OpRead` answers one id at a time). A remote room's backlog is therefore always empty, and
-the SSE tail fills the transcript live instead. A room named `checkout` on `web-api` and a local room also
-named `checkout` stay distinct in the list and in the URL. Server-Sent Events to the browser are
-unchanged either way; only the socket underneath the SSE route switches between a local Unix dial and
-a sealed remote stream.
-
-### Loopback only
-
-Every `/api/bus/*` request is refused with 403 unless it comes from the loopback interface, regardless of `--host`. `--host 0.0.0.0` exposes the read-only realm and repo views to the LAN. It does not extend to bus chat, because sending or halting as the human operator is a capability the read-only viewer never had.
-
-The gate checks the TCP peer address, not a header, so a request cannot claim to be local. It also cannot see through a reverse proxy. A proxy that terminates LAN connections and forwards them to `atomic serve` on `127.0.0.1` makes every forwarded request look local to the gate. Running such a proxy is a deliberate choice outside `atomic serve`'s threat model, not a gap in the gate.
+Enter opens the full results page at `/search?q=…&src=…`, with All, Markdown, and Code tabs and a URL you can share. In a realm, code results are grouped by member repo, arrive as each member finishes, and skip any member without an index (with a "not indexed" note).
 
 
 ## Live reload
 
-While a browser tab is open, `atomic serve` reflects filesystem changes without a restart. The server keeps one realm snapshot (fingerprint, nav paths, link graph) and re-checks it with a stat-only walk every 10 seconds. It does this only while at least one tab is subscribed to the `/events` stream. With no tabs open the server does no periodic work.
 
-When the realm changes, subscribed tabs receive a push carrying the new fingerprint and the list of changed files. The open page refetches its pane and rail only when the displayed file itself changed; the nav tree refreshes on any change. Scroll position is preserved as a natural property of React re-rendering content in place rather than swapping panes. The graph pane is not patched in place on a live-reload push. It reflects the change only on its next `/graph/data` or `/code/graph/data` fetch (re-entering the view, reloading, or the cosmos engine's own fingerprint-keyed layout cache invalidating on a subsequent load).
+While a tab is open, serve checks the files every 10 seconds. When something changed it refreshes the folder tree, and the open page too if that page's own file changed. A file written in the last two seconds waits, so you never see a half-written page. With no tab open, serve does no background checking. The graph and Plans views update when you reopen or reload them.
 
-Files written moments ago are held back for a short quiet window before they are published, so a tool writing a file incrementally never renders a half-written page. A small indicator in the top bar shows the live connection state: live, reconnecting, or disconnected. Shutting the server down with tabs open exits cleanly and immediately.
-
-The full graph JSON is warmed once in a background goroutine at startup and recomputed on demand when the realm fingerprint changes, never on the periodic check.
+The top-bar dot shows one of three states: live, connecting, or disconnected.
 
 
-## Theme and typography
+## Bus chat
 
-The top-bar sun / moon button switches between a light theme (warm paper, charcoal text, amber accent) and a dark one (warm charcoal, off-white text, amber accent). Your choice persists; a first visit follows the OS setting. Switching retints every visible graph immediately, with no page reload.
 
-Headings are set in Newsreader, UI text in Inter, and code in a monospace stack with ligatures disabled. This means a sequence like `--` or `->` never visually collapses the characters around it. In the right rail, a page's `type` property renders as a chip in the same color that type carries in the graph.
+The **Message Bus** view operates [`atomic bus`](/reference/bus) rooms from the browser:
 
-The whole UI is embedded in the binary and served from memory, so there is no runtime build step and no file dependency outside the binary. The one network call is for the webfonts; without network access the UI falls back to system fonts.
+| You can | Notes |
+|---|---|
+| Watch a room live | Rooms on configured remote hosts appear in the same list |
+| Post as the human operator | Starts the bus daemon, as `atomic bus join` does from a terminal |
+| Halt and resume a room | |
+| Remove one member | The `×` on its chip |
+| Close a room | |
+| Open the Claude Code session behind a member | |
+
+Opening the view never starts the bus daemon. The [bus reference](/reference/bus#from-the-browser) describes what each control does to the room.
 
 
 ## Security
 
-- Binds to `127.0.0.1` by default; `--host 0.0.0.0` opts into LAN exposure. Read-only either way with respect to realm and repo content, and never an auth surface for that content. The bus chat page is the exception: it refuses every non-loopback request regardless of `--host`. See Bus chat above.
-- Every served path is resolved against the scope root and rejected (404) if it escapes via path traversal (`../` or absolute). `os.ReadFile` is never called on an unvalidated request path. The markdown-search query is treated purely as a substring, never a path.
-- No write operations against realm or repo content. Mutating that content stays in `/refresh-wiki`, `atomic code index`, and `atomic wiki` subcommands. `POST /api/bus/*` is the one write surface serve exposes, and it targets the bus daemon's own state, not realm or repo content.
-- Plain-HTTP/no-JS readability of `/page/*` no longer applies post-cutover. Content requires the SPA to run; unmatched non-API GETs return the SPA shell (200) rather than 404, and traversal guards enforce at the `/api/*` boundary.
+
+Serve listens on `127.0.0.1` (your own machine) unless you pass `--host`. Pages go from your disk to your browser and nowhere else. Two things to know:
+
+| What | Detail |
+|---|---|
+| Fonts | The page asks your browser to load its typefaces from Google Fonts (`fonts.googleapis.com`). Your browser makes that request, not the server. |
+| Remote bus hosts | If you configured remote hosts for `atomic bus`, the Message Bus view reaches them. |
+
+| Surface | Rule |
+|---|---|
+| Content | Read-only. Serve never writes wiki pages, repo files, or config. |
+| Network | Binds to `127.0.0.1`. `--host 0.0.0.0` exposes the read-only views to your network, with no sign-in. |
+| Bus chat | Refused (403) unless the request comes from the machine running serve, whatever `--host` says. Posting or halting as the operator is more than a read-only viewer should offer. |
+| Reindex | Same loopback rule. It rebuilds a code index, which is real work on that machine's disk. |
+| Paths | A request that tries to leave the served root with `../` or an absolute path is refused. |
+| Cross-site requests | The write routes above also refuse a request whose `Origin` is not the server's own. |
+
+The loopback check uses the connection's address, not a header. A reverse proxy running on the same machine forwards LAN traffic from `127.0.0.1`, so it defeats the check; do not put one in front of serve.
+
+
+## HTTP routes
+
+
+The browser app talks to these routes. They are listed for people scripting against serve or putting it behind other tools.
+
+| Route | Returns |
+|---|---|
+| `GET /healthz` | Plain text `ok` |
+| `GET /api/page/<relpath>` | A rendered Markdown page |
+| `GET /api/file/<relpath>` | A source file as highlighted HTML |
+| `GET /api/nav` | The folder tree |
+| `GET /api/search/md?q=` | Markdown search, up to 50 results |
+| `GET /api/code/search?q=` | Symbol search, grouped per member |
+| `GET /api/code/{node,callers,callees,impact,files,schema,file}` | Code intelligence for the code dialog and Schema view |
+| `GET /api/code/capabilities` | `{schema, source}`: whether the Schema view is offered, and whether that was `config` or `detected` |
+| `GET /api/plans` | One row per plan slug across all worktrees |
+| `GET /api/status` | Membership drift, code-index health, version, uptime |
+| `GET /api/external` | The external-link list |
+| `GET /api/bus/*` | Bus chat, loopback only |
+| `GET /api/code/index[?member=]` | Reindex status: `idle`, `running`, `done`, or `failed` |
+| `POST /api/code/index[?member=]` | Start a reindex of one member. Does nothing while one is already running for that member. Loopback only, and refused when the `Origin` is not the server's own. |
+
+
+## Troubleshooting
+
+
+| Symptom | Fix |
+|---|---|
+| Exit 1, `atomic serve: listen 127.0.0.1:4500: listen tcp 127.0.0.1:4500: bind: address already in use` | Pick another port, or use `--port 0`. |
+| Realm landing page is not found | The realm has no `index.md`. Run `atomic wiki scan`. |
+| Code panels or results say "not indexed" | Run `atomic code index` in that repo, or press Reindex. |
+| Graph shows a WebGL2 message | Use a browser with WebGL2 enabled. The page-level mini graph does not need it. |
+| The Bus page shows a 403 error | You opened it from another machine. Open it on the machine running serve. |
+| A new file does not appear | Wait for the next 10-second check, or reload. Git-ignored files are not listed. |

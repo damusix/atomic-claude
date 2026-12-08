@@ -1,235 +1,498 @@
-# Realm capture buckets
+# Wiki realm
 
 
-Use `atomic wiki scan` to map a local realm and `atomic realm status --json` to inspect a realm bound to a shared Git checkout. For the full team workflow, see [Share a realm](/guides/realm-sharing).
+A *realm* is one folder on your machine that holds several Git repositories (its *members*) plus your own notes. `atomic wiki scan` writes an `index.md` at the top of that folder that lists everything in it, so an agent working in any one repo can find the other repos and your notes. A *bucket* is a named folder in the realm for one kind of note, such as `research/` or `tickets/`, and it gets its own generated `index.md`. Use a realm when the context you need, like tickets or research, belongs to no single repo. Every example on this page uses Acme Coffee, a fictional online coffee shop: its realm is `~/acme`.
 
-The realm itself is the wiki: its local `index.md` lists member repositories and capture buckets. Follow the bucket indexes to find captured items. `/refresh-wiki` synthesizes repository wikis only.
 
-An independent realm can keep guidance in `AGENTS.md` with a thin local `CLAUDE.md` loader. The [`[steering] claude` setting](/reference/atomic-toml) also supports `agents-md` and `claude-md`. A shared realm keeps root steering and native loaders local. Publish reviewed team guidance in `.agents/realm.md` through `atomic realm share`; see the [sharing guide](/guides/realm-sharing).
+## What a realm looks like
 
-## Set up and use a bucket
 
-Register a folder before Atomic indexes it. Each eligible folder in a bucket gets an `index.md` listing its contents. Unbound and bound realms store registrations differently; see [Capture buckets](#capture-buckets).
+`acme/` is the realm. It holds two members, `shop-api` (the backend) and `shop-web` (the storefront), and six buckets. The `.git` folders inside the members are left out, and each bucket is collapsed to its name; [Build a knowledgebase](/guides/knowledge-base) shows what is inside them.
 
-Registration alone does not publish anything. In a bound realm, new buckets are private by default. Use `atomic realm status` to distinguish usable buckets, received paths, and collisions. Preview a share or link and get approval before applying it. Keep private paths and purposes out of shared files. See the [knowledge base guide](/guides/knowledge-base).
-
-- **`atomic wiki scan [--root=<path>]`** updates the root `index.md`, discovers and classifies member repositories, rebuilds eligible bucket indexes, declares `scope = "realm"` in `<state-root>/atomic.toml`, and registers the realm index. A marker that names another scope or fails to parse is warned about and left unchanged.
-- **`atomic wiki init --scope repo|realm [--root=<path>]`** declares the scope in `<state-root>/atomic.toml`. Repo scope keeps its `docs/wiki/` steering scaffold. Realm scope only declares the scope. A marker naming another scope is left untouched and reported as a conflict.
-- **`atomic wiki stale [--root=<path>]`** reports membership drift against the local index without writing anything. See [Membership drift](#membership-drift).
-- **`atomic wiki linkify --root=<path>`** renders citations in the root index and existing local legacy summaries or concerns into file-relative Markdown links. It does not rewrite shared legacy pages.
-- **`atomic wiki bucket add|list|doc|skill|index`** registers, lists, scaffolds, and indexes capture buckets. See [Capture buckets](#capture-buckets).
-The CLI handles realm scanning and bucket indexing without a model pass. Use `/refresh-wiki` inside an individual repository to synthesize its repo wiki.
-
-## Setting one up
-
-From a folder of repositories, run an explicit scan to build the local index:
 ```
-atomic wiki scan                      # update ./index.md in the realm
-atomic wiki scan --root ~/work/acme   # update <path>/index.md
+acme/
+├── .atomic/
+│   └── atomic.toml              scope = "realm"
+├── .claude/
+│   └── skills/                  local skills, from `atomic wiki bucket skill`
+├── AGENTS.md                    tells the agent where the buckets are
+├── CLAUDE.md                    loads AGENTS.md
+├── index.md                     the realm's homepage
+├── research/                    bucket
+├── facts/                       bucket
+├── tickets/                     bucket
+├── people/                      bucket
+├── images/                      bucket
+├── content-ideas/               bucket
+├── shop-api/                    member (a Git repo)
+│   └── docs/wiki/index.md       the member's own repo wiki
+└── shop-web/                    member (a Git repo)
 ```
 
-Use `--root` to name the realm explicitly. Without it, the command uses the recognized realm when started inside one, otherwise the current directory.
+The realm itself is the wiki. There is no `acme/wiki/` folder, and Atomic never creates one. The homepage is `acme/index.md`, and each member keeps its own [repo wiki](/reference/repo-wiki) under `docs/wiki/`.
 
-The scan updates generated regions and preserves authored text in the root index. It never creates `wiki/` or initializes Git. In a bound realm, it indexes usable private and verified linked buckets without rewriting the legacy shared wiki index.
+The homepage, as `atomic wiki scan` and `atomic wiki bucket add` wrote it. Atomic rewrites the tagged regions on each scan and keeps any text you add outside them:
 
-### Choosing which repos are members
+```
+## Realm overview
 
-By default the scan walks the whole realm root and makes every git repo it finds a member. To keep out a repo sitting in a capture bucket or a notes folder, list your repos, or the folders that hold them, under `[realm] repos` in the realm root's `.atomic/atomic.toml`:
+Use this index to find member repos and capture buckets. Keep repository-specific documentation in the member repos.
+
+<wiki-scan root="/Users/you/acme" generated="2026-12-08">
+<repo path="shop-api" status="indexed" signals="/Users/you/acme/shop-api/docs/wiki/index.md"/>
+<repo path="shop-web" status="pending"/>
+</wiki-scan>
+
+<wiki-member-list>
+
+## Members
+
+- [shop-api](shop-api/docs/wiki/index.md)
+- [shop-web](shop-web/)
+
+</wiki-member-list>
+
+<wiki-buckets>
+<bucket name="research" path="/Users/you/acme/research"/>
+<bucket name="facts" path="/Users/you/acme/facts"/>
+<bucket name="tickets" path="/Users/you/acme/tickets"/>
+<bucket name="people" path="/Users/you/acme/people"/>
+<bucket name="images" path="/Users/you/acme/images"/>
+<bucket name="content-ideas" path="/Users/you/acme/content-ideas"/>
+</wiki-buckets>
+
+<wiki-bucket-list>
+
+## Buckets
+
+- [content-ideas](content-ideas/index.md) - Ideas for the Acme blog and newsletter, one file per idea, each linking to the facts, research and images it needs.
+- [facts](facts/index.md) - Things that are true about Acme Coffee that the agent must look up rather than guess, covering shipping, returns,…
+- [images](images/index.md) - Product photos and brand images, sorted from a camera inbox into type folders with a described group folder per subject.
+- [people](people/index.md) - The people Acme Coffee deals with, one file per person, whether customer, supplier or team.
+- [research](research/index.md) - Questions being investigated to back a decision, worked in three stages from raw sources to a one-page recommendation.
+- [tickets](tickets/index.md) - Support tickets exported from the support desk, one file per ticket or one folder when a ticket has attachments.
+
+</wiki-bucket-list>
+```
+
+`indexed` means the member has a repo wiki. `pending` means it does not yet; run `/refresh-wiki` inside that repo to write one.
+
+One bucket's `index.md`, here `people/index.md`. You write the purpose and conventions; Atomic fills the list between the `<bucket-docs>` tags from each file's frontmatter:
+
+```
+---
+title: people
+type: Bucket
+description: The people Acme Coffee deals with, one file per person, whether customer, supplier or team.
+---
+
+# people
+
+People are the customers, suppliers and teammates the business deals with. A page says who the person is, how to reach them, what has happened with them, and links to their tickets, so the agent can answer a question about a person without asking.
+
+## Conventions
+
+- One file per person, named `<first>-<last>.md`.
+- Frontmatter: `title` (the full name), `type` (always `Person`), `description` (role in one line), and `tags` with exactly one of `customer`, `supplier` or `team`.
+- The body has **Who**, **How to reach**, **History** (dated, newest last) and **Tickets** or **Related** with relative links.
+- Contact details are the ones the person gave Acme. Do not add personal details the person did not share.
+- Keep opinions out. Write what happened, not what someone thinks of the person.
+
+<bucket-docs>
+
+## Docs
+
+- [Lena Ortiz](lena-ortiz.md) - Contact at Highland Roasters, the supplier that roasts Acme's beans. · tags: supplier
+- [Maria Chen](maria-chen.md) - Frontend developer who owns shop-web, the storefront. · tags: team
+- [Priya Nair](priya-nair.md) - Customer who reported the refund email bug and the missing discount code field. · tags: customer
+
+</bucket-docs>
+```
+
+
+## How an agent finds a note
+
+
+The agent's wiki skill tells it to read the homepage, pick a bucket, and follow one `index.md` at a time, instead of scanning every file. This is the path for ticket 1044 when the agent starts in `shop-web`.
+
+```mermaid
+flowchart TD
+    Start(["Agent starts in shop-web"]) -->|"atomic where finds the realm"| Root["acme/index.md"]
+    Root -->|"Members"| Wiki["shop-api/docs/wiki/index.md"]
+    Root -->|"Buckets"| Bucket["tickets/index.md"]
+    Bucket --> Item["1044-discount-code-field/index.md"]
+    Item --> Note["order-5521.json"]
+```
+
+`atomic where` reports whether the current folder is the realm root, a member, or outside any realm. The path of each registered realm's index is also listed in the `<wikis>` block of your global steering file, a projection of `~/.atomic/wikis.md`. [Steering](/reference/concepts#steering) is the instruction file the agent reads at the start of a session.
+
+
+## How this differs from a repo wiki
+
+
+| | Repo wiki | Realm |
+|---|-----------|-------|
+| Describes | One repository | A folder of repositories and notes |
+| Lives in | `<repo>/docs/wiki/` | The realm folder itself: `<realm>/index.md` |
+| Written by | `/refresh-wiki`, a model pass over the code | `atomic wiki scan`, with no model pass |
+| Contents | Pages about the code | Links to members and buckets, plus your notes |
+
+The realm index links to member repos instead of copying what they document, and Atomic writes nothing into member repositories. To query symbols across members, see [Code intelligence](/reference/code-intel#realm-repositories).
+
+To share part of a realm with a team, see [Share a realm](/guides/realm-sharing). For a walkthrough of buckets, see [Build a knowledgebase](/guides/knowledge-base).
+
+
+## Scan a realm
+
+
+Run the scan from inside the realm folder, or point it at one:
+
+```sh
+atomic wiki scan                      # update ./index.md (or the realm you are inside)
+atomic wiki scan --root ~/acme        # update <path>/index.md
+```
+
+On the `acme` realm it prints:
+
+```
+2 repos · 1 indexed · 1 pending
+
+indexed shop-api → /Users/you/acme/shop-api/docs/wiki/index.md
+pending shop-web
+
+NEXT STEPS
+  Optional: run /refresh-wiki from inside the member repo shop-web
+```
+
+The scan:
+
+- Finds git repositories under the root and lists them as members.
+- Rebuilds the index of every bucket.
+- Declares `scope = "realm"` in `<state-root>/atomic.toml`. A [state root](/reference/concepts#state-root) is where Atomic keeps per-repo or per-realm state, `.atomic/` by default.
+- Registers the index in `~/.atomic/wikis.md`, so `atomic where` and [code intelligence](/reference/code-intel) can find the realm. That file now contains:
+
+  ```
+  <wikis>
+  - /Users/you/acme/index.md
+  </wikis>
+  ```
+
+It rewrites only its generated regions and keeps text you wrote in `index.md`. It never creates `wiki/` or runs `git init`. No model pass is involved. To write wiki pages for a member repo, run `/refresh-wiki` inside that repo.
+
+| Command | Does |
+|---------|------|
+| `atomic wiki scan [--root <path>]` | Updates the index, as above. |
+| `atomic wiki stale [--root <path>]` | Reports [membership drift](#membership-drift). Read-only. |
+| `atomic wiki init --scope repo\|realm [--root <path>]` | Declares the scope only. Repo scope also sets up the `docs/wiki/` [steering](/reference/concepts#steering) file. A scope marker that names a different scope is reported as a conflict and left alone. |
+| `atomic wiki linkify [--root <path>]` | Turns path citations in the root index, and in any existing local legacy wiki pages, into Markdown links. |
+| `atomic wiki bucket add\|list\|doc\|skill\|index` | Manages [capture buckets](#capture-buckets). |
+
+Without `--root`, a command uses the realm you are inside, otherwise the current directory.
+
+
+### Choose which repos are members
+
+
+By default every git repository under the root is a member. To leave out a repo that sits in a notes folder, list the repos, or the folders that hold them, under `[realm] repos` in `.atomic/atomic.toml`. This file keeps only `shop-api` as a member:
 
 ```toml
+scope = "realm"
+
 [realm]
-repos = ["{billing-api,gateway,vendor-sdk,legacy-cron}", "experiments"]
+repos = ["shop-api"]
 ```
 
-The scan and `atomic wiki stale` then walk only those paths. Entries accept globs, and a bad entry warns on stderr without stopping the scan. See [`[realm] repos`](/reference/atomic-toml#realm-repos) for the matching rules and every warning.
-
-
-## Existing wiki pages
-
-If an older realm has `wiki/`, keep or archive it as you would any other content folder. The first explicit `atomic wiki scan` carries forward local bucket registrations without moving authored pages or changing their Git history.
-
-Sharing snapshots selected wiki files without `.git`; Atomic retains the original wiki and its history in local recovery storage. A linked `wiki/` belongs to the managed realm checkout. Edit linked files and run `atomic realm sync` to exchange changes.
-
-
-
-## The registry
-
-Atomic registers the realm's root `index.md` in `~/.atomic/wikis.md`. That file is the source of truth; harness global steering carries a derived `<wikis>` projection:
+The scan and `atomic wiki stale` then walk only those paths, so `atomic wiki scan` prints `1 repos · 1 indexed · 0 pending`. Entries accept globs. A bad entry prints a warning to stderr and does not stop the scan. With `repos = ["missing", "shop-api"]`, the scan prints this warning, and `atomic wiki stale` prints the same one starting `atomic wiki stale: warning:`:
 
 ```
-<wikis>
-- /Users/you/work/acme/index.md
-- /Users/you/oss/index.md
-</wikis>
+atomic wiki scan: warning: [realm] repos entry "missing" matches nothing (realm root /Users/you/acme); fix or remove it in /Users/you/acme/.atomic/atomic.toml
 ```
 
-The projection sits outside the `<atomic>` block, so `atomic claude update` preserves it. It is not `@`-referenced: `atomic where`, realm code intelligence, and cross-wiki links read it on demand, so it adds no context to a session. Registration writes the authority first and reprojects: no duplicates on re-run, and the `<atomic>` block is never touched. A registry that predates the authority file is seeded from the installed `<wikis>` block once; after that a changed projection is a conflict, never an import.
+See [`[realm] repos`](/reference/atomic-toml#realm-repos) for the matching rules.
 
 
 ## Membership drift
 
-`atomic wiki stale` compares the members recorded in the `<wiki-scan>` block against a live walk of the realm and prints one line per difference:
 
-```
-DRIFT added new-service
-DRIFT removed old-worker
-DRIFT status legacy-cron pending→indexed
-```
+`atomic wiki stale` compares the members recorded in the index with a live walk of the realm and prints one `DRIFT` line per difference. After a scan of `acme`, it prints nothing and exits `0`. Each change below, made on its own, prints:
 
-Paths are relative to the realm root. A repo excluded by `[realm] repos` reports `DRIFT removed <path>`. If no root scan exists, stale prints `DRIFT no realm index baseline`. Exit `0` means membership matches, `1` means drift or a missing baseline, and `2` means an error. The command never creates an index or starts a refresh.
+| Change since the last scan | `atomic wiki stale` prints |
+|----------------------------|----------------------------|
+| `shop-web` gets a repo wiki (`docs/wiki/index.md`) | `DRIFT status shop-web pending→indexed` |
+| `[realm] repos` is narrowed to `["shop-api"]` | `DRIFT removed shop-web` |
+| That setting is lifted again after a scan with it in place | `DRIFT added shop-web` |
+| No scan has run yet | `DRIFT no realm index baseline` |
 
-## Realm sharing CLI
+Paths are relative to the realm root. A repo that `[realm] repos` now excludes shows as `removed`. A member is `indexed` when it has a repo wiki and `pending` when it does not.
 
-Run `atomic realm --help` to list the verbs and `atomic realm <verb> --help` for flags. Run from a local realm directory or pass `atomic --repo <realm-root> realm <verb>`. Use realm-relative selections, not paths in the managed checkout. For `share` and `link`, use `--` before path arguments that start with `-`.
+| Exit | Meaning |
+|------|---------|
+| `0` | Membership matches the index. |
+| `1` | Drift, or no baseline yet: stale prints `DRIFT no realm index baseline`. |
+| `2` | Error. |
 
-| Invocation | Effect |
-|------------|--------|
-| `share [<path>...] [--remote <git-url>] [--branch <name>]` | Publish the reviewed snapshot before replacing originals with symlinks. The first share uses an existing empty remote and defaults to `main`. Later shares reuse the bound remote and branch; conflicting overrides fail. The preview shows sizes, exclusions, registrations, and symlink destinations. |
-| `join <git-url>` | Prefer the remote's advertised default branch if it contains `realm.toml`. Otherwise require exactly one branch containing that file; if several qualify, set the remote's default to the shared branch. Atomic validates the selected definition before binding and previews mappings and occupied destinations. Installs no links and grants no trust. |
-| `link [<path>...]` | Review and trust selected destinations before installing their links. Keeps unchanged owned links; refuses unowned destinations and changed restored originals. Previews shared instructions, native artifact activation where relevant, and local write-access guidance for editable selections. |
-| `sync` | Commit only declared content and the shared definition, then exchange commits with the bound remote, even with no links installed. Never installs links for received paths or finishes a pending share cutover. |
-| `status [--json]` | Inspect the local binding, checkout, path states, and cached remote information. Does not fetch or write. |
-| `unlink` | Remove only owned, unchanged links and restore retained originals without overwriting replacements. The binding, managed checkout, and unpublished edits remain. |
-
-The managed checkout, normally `~/.atomic/realms/<name>/`, contains the portable `realm.toml` and selected content. `<state-root>/realm-share.toml` belongs to the local realm and records the binding, trust, private buckets, and recovery state. New files inside an ordinary selected directory follow its mapping, subject to exclusions and Git ignore rules. Selecting one file does not select its siblings. Share a skill, slash command, or agent as an individual `.agents/` unit; a new sibling unit needs its own selection. The terminal wizard can expand a collection into named units, but noninteractive approval must name the units.
-
-### Review flags
-
-Without approval flags, `share` and `link` prompt for confirmation in a terminal. Path arguments preselect paths; omit them to use the checklist. For scripts, preview explicit paths with `--dry-run` and supply `--remote` for the first share. The preview changes neither local paths nor remote content and prints one `Review digest: sha256:<hex>` line.
-
-```bash
-atomic realm link --dry-run research/ sops/
-# Review the plan, then set digest to the exact sha256:<hex> shown.
-atomic realm link --yes --review "$digest" research/ sops/
-```
-
-Pass `--yes --review <digest>` with the same explicit paths and the exact token. For the first share, repeat the remote and any branch override. `--review` requires `--yes`; neither flag can accompany `--dry-run`. The digest binds the operation, realm, destination, selection, and reviewed effects. It includes the snapshot bytes and Git base for `share`, or the definition, selected behavior content, and collision or restoration evidence for `link`. Atomic revalidates the plan under a lock. If the plan changed, preview it again before approval.
-
-### Native activation and write access
-
-Link trust covers the reviewed selection and updates to selected artifact units from the same remote. It does not accept new units, activate hooks or MCP settings supplied by the clone, or grant tool permissions. Atomic can install its own local Claude `SessionStart` hook only for trusted `.agents/realm.md` when Claude is enrolled and `claude` is on `PATH`. A wiki-only link does not install that hook. Supported native activation applies to fresh realm-root sessions, not existing sessions, member repositories, or global profiles.
-
-If the harness blocks edits through a link, use the resolved managed checkout from the preview in saved local settings. Set `permissions.additionalDirectories` in [Claude Code](https://code.claude.com/docs/en/permissions#working-directories), or `sandbox_workspace_write.writable_roots` in trusted [Codex configuration](https://developers.openai.com/codex/config-reference) with `sandbox_mode = "workspace-write"`. Start a fresh session after saving. Atomic does not change these permissions. See the [sharing guide](/guides/realm-sharing) for the two setups.
-
-### Status fields
-
-| JSON field | Meaning |
-|------------|---------|
-| `realm_root`, `realm_id`, `state_root` | Logical realm directory, shared identity, and local state directory. |
-| `clone_path`, `remote`, `branch`, `head` | Managed checkout, bound remote and branch, and local HEAD. |
-| `paths` | Each destination `path`, clone `source`, `kind`, `state`, and `drift` flag. State is `linked`, `available` (unlinked), `conflicting`, or `pending`. Artifact rows can also carry source availability and native activation details. |
-| `changes` | Clone-relative paths with Git `index` and `worktree` codes. An empty code means unchanged; untracked files have `?` in `worktree`. |
-| `conflicts` | Unmerged `source` paths in the clone and their logical `path` where mapped. |
-| `cached_remote` | Absent before the first remote observation. Includes observed `head`, `ahead`, `behind`, `divergence_known`, and `last_success` when recorded. Treat ahead and behind counts as unknown unless `divergence_known` is true. |
-
-### Exit and recovery behavior
-
-| Condition | Result and next action |
-|-----------|------------------------|
-| Success, help, or successful preview | Exit `0`. A status report can include drift and conflicts while still exiting `0`. |
-| Interactive `share` declined | Exit `0`. `Publication cancelled.` means this run did not publish. `Local cutover cancelled.` means the snapshot was already published, but this run did not replace the remaining local paths. Inspect `atomic realm status` for pending work. |
-| `link` declined, invalid arguments, stale review, operation failure | Exit `1`; read the diagnostic. To approve a changed plan, run a new `--dry-run`. |
-| `sync` reports a conflict | Resolve, stage, and complete the merge with `git -C <clone>`, then run `atomic realm sync` again. A network or authentication failure leaves local commits in the clone. |
-| `share` published but local cutover is pending | Rerun `share` with the same paths and remote or branch flags if supplied. Get a fresh digest for unattended approval; `sync` does not replace originals. |
-| A bound clone has unrelated edits, staged changes, or unpublished commits | A new selection cannot be added until the checkout is clean and existing work is published. Atomic does not include that work in the new selection's snapshot. |
-
-
-## Keeping summaries and concerns current
-
-Existing summaries and concerns are user-maintained. Atomic does not refresh realm wiki prose or issue automatic staleness reminders. Use `atomic wiki stale` for an explicit membership check, and `/refresh-wiki` within a repository to refresh its repo wiki.
-
-
-## Upgrading an existing realm
-
-Older files under `wiki/` stay where they are. The first explicit scan carries forward eligible local bucket registrations and replaces the old registry path with the root `index.md`. A linked `wiki/` is not a source for local migration.
-
-The next `atomic wiki scan` adds an `index.md` to every non-skipped folder of each registered bucket. Older buckets also list differently: a `<slug>.md` beside a `<slug>/` folder now lists as two entries, and an old `<slug>/CLAUDE.md` stub lists as an unindexed doc.
+The command never writes the index. Only an explicit `atomic wiki scan` does. It says nothing about whether your summaries are current: Atomic does not refresh or flag realm prose.
 
 
 ## Capture buckets
 
-A capture bucket is a user-named folder at the realm root that holds loose material: research notes, raw email threads, ticket exports, PDFs, meeting notes. Registering it with `atomic wiki bucket add <name>` makes the wiki index it. The only files atomic writes there are `index.md` files. The `atomic-wiki` skill is the conversational front door: tell Claude you want a place for notes, research, or tickets and it runs `bucket add` for you.
+
+A bucket (also called a capture bucket) is a folder at the realm root for one kind of loose material: research, meeting notes, ticket exports, PDFs. Register it and Atomic indexes it. The only files Atomic writes inside a bucket are `index.md` files.
+
+```sh
+atomic wiki bucket add tickets     # create tickets/ with an index.md stub and register it
+atomic wiki bucket list            # one line per bucket: name, a tab, then its path
+```
+
+`bucket add` prints nothing. `bucket list` on the `acme` realm prints:
 
 ```
-atomic wiki bucket add research    # register ~/work/acme/research/
-atomic wiki bucket list            # research<TAB>/Users/you/work/acme/research
+research	/Users/you/acme/research
+facts	/Users/you/acme/facts
+tickets	/Users/you/acme/tickets
+people	/Users/you/acme/people
+images	/Users/you/acme/images
+content-ideas	/Users/you/acme/content-ideas
 ```
 
-`bucket add` creates missing directories and index stubs, then builds the `<bucket-docs>` listings. What it registers depends on the local realm:
+`bucket add` rejects duplicate names. A name must be one directory name: no path separators, not `.` or `..`, not starting with `-`, and not `wiki` or `index.md` in any case. Where the registration goes depends on the realm:
 
-| Realm | Registration | What `bucket list` shows |
-|-------|--------------|--------------------------|
-| Unbound | A `<bucket>` entry in the root `index.md` and a `## Capture surfaces` bullet in local steering. | Buckets registered in the root index. |
-| Bound | A private entry in `<state-root>/realm-share.toml`. Neither shared files nor team instructions change. | Usable private buckets and verified linked shared buckets, with paths in the local realm. Received but unlinked buckets are omitted. |
+| Realm | Registration | `bucket list` shows |
+|-------|--------------|---------------------|
+| Not shared | A `<bucket>` entry in the root `index.md`, and a bullet under `## Capture surfaces` in your local steering file. | Buckets in the root index. |
+| Bound to a shared checkout | A private entry in `<state-root>/realm-share.toml`. Nothing shared changes. | Your private buckets and verified linked shared buckets. Received but unlinked buckets are omitted. |
 
-`bucket list` exits `0` and prints one `<name>\t<path>` line per visible bucket. Use `atomic realm status` to find received paths that still need review. `bucket add` rejects duplicate names; in a bound realm it also rejects names declared by the shared realm or paths overlapping its mappings.
+In a bound realm, a new bucket stays private until you review and share it with `atomic realm share <bucket>/`. In a realm that is not shared, the bullet goes into the first of these that fits: an `AGENTS.md` or `CLAUDE.md` that already has a `## Capture surfaces` heading; a `CLAUDE.md` that does not import `@AGENTS.md`; then the file your [`[steering] claude` setting](/reference/atomic-toml) selects.
 
-In an unbound realm, Atomic writes the `## Capture surfaces` bullet, with its `<!-- describe what this bucket is for -->` placeholder, to the first matching file:
+A fresh bucket's `index.md` is a stub with placeholders. This is what `atomic wiki bucket add tickets` writes:
 
-1. An `AGENTS.md` or `CLAUDE.md` that already has the heading, checking `AGENTS.md` first. If its Claude loader does not import `AGENTS.md`, Atomic warns that it needs `@AGENTS.md`.
-2. A `CLAUDE.md` that does not import `@AGENTS.md`.
-3. The mode's guidance file: `AGENTS.md` for `loader` or `agents-md`, `CLAUDE.md` for `claude-md`. In `loader` mode, Atomic writes a thin loader if one is missing.
+```
+---
+title: tickets
+type: Bucket
+description: <Describe what this bucket is for>
+---
 
-Fill in the purpose and conventions in the bucket's root `index.md`. For a bound private bucket, any additional hint belongs in existing local private notes, not in the shared wiki or team instructions. To promote the bucket, review `atomic realm share <bucket>/` and approve publication of the folder and its relative registration together. On another machine, `sync` receives it, and a separate reviewed `link` makes it visible to bucket commands. A private collision keeps the local directory and registration.
+# tickets
 
-**Bucket names.** Use a single directory name such as `research`, `team-notes`, or `ops_logs`. Empty names, `.` and `..`, names starting with `-`, path separators, and case variants of the reserved names `wiki` and `index.md` are refused.
+<!-- Describe what this bucket is for -->
 
-**Help.** `-h`, `-help`, and `--help` work on every bucket sub-verb (`add`, `list`, `doc`, `skill`, `index`). Each prints usage and exits 0 without creating or modifying anything.
+## Conventions
 
-**Bucket index.** The root `index.md` describes the bucket and its conventions. Below the description, Atomic writes the `<bucket-docs>` listing of direct markdown files and subfolders. Each eligible subfolder gets its own index. Start at the bucket root and follow those indexes as needed.
+<!-- Add conventions for files in this bucket -->
+
+<!-- Stages: list each numbered stage folder this bucket's items use, starting with 01_raw/, and what that stage's output looks like -->
+
+<bucket-docs>
+
+## Docs
+
+</bucket-docs>
+```
+
+Replace the placeholders with the bucket's purpose and file-naming conventions. Do not edit the `<bucket-docs>` section between the tags; the next rebuild replaces it. In a realm that is not shared, `bucket add` also adds a bullet for the bucket to the `## Capture surfaces` list in `AGENTS.md`. Each bullet starts with the placeholder `<!-- describe what this bucket is for -->`. This is the file for `acme` once each placeholder has been replaced with the bucket's description:
+
+```
+## Capture surfaces
+
+- `/Users/you/acme/research/index.md` Questions being investigated to back a decision, worked in three stages from raw sources to a one-page recommendation.
+- `/Users/you/acme/facts/index.md` Things that are true about Acme Coffee that the agent must look up rather than guess, covering shipping, returns, products and company details.
+- `/Users/you/acme/tickets/index.md` Support tickets exported from the support desk, one file per ticket or one folder when a ticket has attachments.
+- `/Users/you/acme/people/index.md` The people Acme Coffee deals with, one file per person, whether customer, supplier or team.
+- `/Users/you/acme/images/index.md` Product photos and brand images, sorted from a camera inbox into type folders with a described group folder per subject.
+- `/Users/you/acme/content-ideas/index.md` Ideas for the Acme blog and newsletter, one file per idea, each linking to the facts, research and images it needs.
+```
+
+Every verb accepts `-h`, `-help` and `--help`, prints usage, exits 0, and changes nothing.
+
+
+### Items and indexes
+
+
+An item is a folder: `<bucket>/<slug>/index.md` describes it, and its files live in numbered stage folders. `01_raw/` holds source material; add later stages such as `02_synthesis/` and `03_presentation/` by hand, as the `research` bucket in [Build a knowledgebase](/guides/knowledge-base#research) does.
+
+```sh
+atomic wiki bucket doc research subscription-pricing   # research/subscription-pricing/index.md + 01_raw/index.md
+atomic wiki bucket index [research]                    # rebuild one bucket's indexes, or all
+atomic wiki bucket skill research                      # scaffold .claude/skills/research-management/SKILL.md
+```
+
+`bucket doc` prints the path of the new `index.md`:
+
+```
+/Users/you/acme/research/subscription-pricing/index.md
+```
+
+It writes the item page and its first stage:
+
+```
+research/subscription-pricing/
+├── 01_raw/
+│   └── index.md
+└── index.md
+```
+
+This is the item page:
+
+```
+---
+title: subscription-pricing
+type: <type, e.g. Research, Experiment>
+description: <one-line description of this item>
+tags: []
+status: <e.g. active, done>
+created: 2026-12-08
+---
+
+# subscription-pricing
+
+<!-- One-paragraph lede: what this item is and why it exists. -->
+
+<!--
+  Each stage of this item is a numbered folder: 01_raw/ collects source
+  material, and later stages such as 02_findings/ or 10_publish/ build on
+  the one before. Every folder has an index.md whose listing atomic
+  rebuilds. Delete this comment once the item is filled in.
+-->
+
+<bucket-docs>
+
+## Docs
+
+- [Raw](01_raw/index.md) - Source material collected for subscription-pricing
+
+</bucket-docs>
+```
+
+- `doc` takes a slug of lowercase letters, digits and hyphens. It refuses a slug that already exists, or one that names a skipped folder (below).
+- `index` also runs during every scan. It prints one `<name>: N indexed, M unindexed` line per bucket.
+- `skill` writes a local skill for sessions started at the realm root. It does not share it, and leaves an existing file alone. It prints the path and a note, and on a second run `already exists: <path>`:
+
+  ```
+  /Users/you/acme/.claude/skills/research-management/SKILL.md
+  note: this skill loads for Claude Code sessions started at the realm root
+  ```
+
+  The skill's `## Purpose` line is copied from the bucket's `description`, so run it after you write one.
+
+Every folder in a bucket gets an `index.md` with a generated `<bucket-docs>` listing. Each listed file or folder reads these optional frontmatter keys:
+
+| Key | Fallback if absent |
+|-----|--------------------|
+| `title` | First H1, then the file name. |
+| `type` | None. |
+| `description` | First line of body text. |
+| `tags` | None. |
+| `status` | None. |
+| `created` | Stamped by `bucket doc`. |
+
+A file with none of these keys still appears, under `### Unindexed`. After adding `call-notes.md` to `tickets/`, a plain note with no frontmatter, `atomic wiki bucket index tickets` prints `tickets: 3 indexed, 1 unindexed` and the bucket's list becomes:
+
+```
+- [1042: Checkout times out on a slow connection](1042-checkout-timeout.md) - The storefront showed an error while the payment was still going through, so the customer paid twice. · tags: checkout, storefront, bug
+- [1043: Refund email shows the order total, not the amount refunded](1043-refund-email.md) - A partial refund of one damaged bag produced an email that says the whole order was refunded. · tags: refunds, email, bug
+- [1044: No place to enter a discount code at checkout](1044-discount-code-field/index.md) - A customer saw the code SPRING10 in the newsletter and found no field for it at checkout, order 5521. · tags: checkout, discount, feature
+
+### Unindexed
+
+- [call-notes](call-notes.md) - Call Priya back about the discount code.
+```
 
 | Listing rule | Behavior |
 |--------------|----------|
-| Entries | each `.md` file other than `index.md`, and each subfolder, linked as `<name>/index.md` |
-| Order | by name; a name with a leading number sorts first by that number, so `9_x` comes before `10_x` |
-| Not listed | non-markdown files, dot-prefixed files, OS junk such as `.DS_Store` |
-| Skipped folders | `node_modules`, `dist`, `build`, `target`, `vendor`, `tmp`, `.worktrees`, `.git`, and any dot-prefixed folder: neither listed nor indexed |
-| Unindexed | a file, or a subfolder's `index.md`, with no recognized frontmatter key lists under `### Unindexed` |
-| `<slug>.md` beside `<slug>/` | two separate entries |
-| Your text | everything outside the `<bucket-docs>` region survives a rebuild byte-for-byte; an unchanged index is not rewritten |
+| Listed | Each `.md` file except `index.md`, and each subfolder. A ticket folder such as `1044-discount-code-field/` is listed as one entry, and its screenshot and export are not. |
+| Order | By name. A leading number sorts by value, so `9_x` comes before `10_x`. |
+| Not listed | Non-markdown files, dot-prefixed files, and OS junk such as `.DS_Store`. |
+| Skipped folders | `node_modules`, `dist`, `build`, `target`, `vendor`, `tmp`, `.worktrees`, `.git`, and dot-prefixed folders: neither listed nor indexed. |
+| Your text | Everything outside the `<bucket-docs>` region survives a rebuild byte for byte. |
 
 
-### Authoring bucket docs
+## Realm sharing CLI
 
-A bucket item is a folder: `<bucket>/<slug>/index.md` describes it, and its work lives in numbered stage folders. `01_raw/` collects source material; add later stages such as `02_findings/` or `10_publish/` as needed. See the [knowledge base guide](/guides/knowledge-base) for a worked example.
 
-The index recognizes six frontmatter keys on each doc, including every `index.md`, all optional at index time:
+`atomic realm` publishes selected folders and files through Git. For the task walkthrough, see [Share a realm](/guides/realm-sharing). Run from the realm directory, or pass `atomic --repo <realm-root> realm <verb>`. Use realm-relative paths, and `--` before a path that starts with `-`.
 
-| Key | Writer | Fallback if absent |
-|-----|--------|---------------------|
-| `title` | you | first H1 in the body, then the filename stem |
-| `type` | you | (none) |
-| `description` | you | first prose line of the body |
-| `tags` | you | (none rendered) |
-| `status` | you | (none) |
-| `created` | code, at scaffold time | (none) |
+| Command | Effect |
+|---------|--------|
+| `share [<path>...] [--remote <url>] [--branch <name>]` | Publish a reviewed snapshot, then replace your originals with symlinks. The first share needs an existing empty remote and defaults to branch `main`. Later shares reuse the bound remote and branch. |
+| `join <git-url>` | Download and validate a shared realm and preview its paths. Installs no links and grants no trust. It uses the remote's default branch if that has `realm.toml`; otherwise it needs exactly one branch that does. |
+| `link [<path>...]` | Review and trust the selected paths, then install their symlinks. Refuses a destination that already holds your own files. |
+| `sync` | Commit declared content, then exchange commits with the remote. It never installs links. |
+| `status [--json]` | Show the binding, checkout, path states and cached remote information. Does not fetch or write. |
+| `unlink` | Remove Atomic's links and restore your retained originals. The binding, checkout and unpublished edits remain. |
 
-A doc with no frontmatter at all still indexes, listed under an `### Unindexed` heading with a derived title and description rather than being rejected. Capture stays frictionless either way.
+`share` and `link` ask for confirmation in a terminal. In scripts, preview explicit paths, then approve the exact plan:
 
-Three verbs manage this layer:
-
-```
-atomic wiki bucket doc research seo-audit    # scaffold research/seo-audit/index.md + 01_raw/index.md
-atomic wiki bucket skill research            # scaffold a per-bucket authoring skill
-atomic wiki bucket index [research]          # rebuild every folder's listing (scan already does this)
+```sh
+atomic realm link --dry-run research/ facts/
+# Review the plan and copy the "Review digest: sha256:<hex>" line.
+atomic realm link --yes --review "$digest" research/ facts/
 ```
 
-`atomic wiki bucket doc <bucket> <slug>` accepts a slug of `[a-z0-9-]+` and refuses a slug that names a skipped folder (`build`, `dist`, `target`, `tmp`, `vendor`), since the index would never list it. It also refuses if `<bucket>/<slug>` already exists as a file or folder. It writes `<slug>/index.md` (six-key frontmatter, `created` pre-stamped, a comment describing the stage layout) and `<slug>/01_raw/index.md`, prints the path of `<slug>/index.md`, then rebuilds the bucket's indexes. Add later stages as numbered folders by hand; the next rebuild indexes them.
+| Flag | Rule |
+|------|------|
+| `--dry-run` | Changes nothing and prints one `Review digest: sha256:<hex>` line. |
+| `--yes --review <digest>` | Applies the plan the digest covers. Use the same paths, and for a first `share` the same `--remote` and `--branch`. `--review` requires `--yes`; neither works with `--dry-run`. |
 
-`atomic wiki bucket skill <bucket>` writes `<realm-root>/.claude/skills/<bucket>-management/SKILL.md`, pre-filled with the bucket's purpose, frontmatter contract, and a `## Stages` placeholder. This is a local scaffold for Claude Code sessions started at the realm root. It does not share or publish the skill. An existing file is left unchanged.
+If the plan changed since the preview, Atomic refuses the digest. Preview again.
 
-`atomic wiki bucket index [<bucket>]` rebuilds `<bucket-docs>` for that bucket, or all usable buckets when no name is given. It prints one `<name>: N indexed, M unindexed` line per bucket. An unpaired `<bucket-docs>` tag is reported and left alone. The command also refreshes the local realm's `<wiki-bucket-list>`.
+Where files live: the managed checkout, normally `~/.atomic/realms/<name>/`, holds the portable `realm.toml` and the selected content. `<state-root>/realm-share.toml` is local to your realm and records the binding, your trust, your private buckets and recovery state. A selected directory shares its new files too, subject to exclusions and Git ignore rules. A selected file shares only itself.
 
-
-## Relationship to the repo scope
-
-A [repo wiki](/reference/repo-wiki) describes one repository under its `docs/wiki/`. The realm's root `index.md` links to member repos and capture buckets rather than copying what a member already documents. Realm indexing does not write into member repositories or synthesize realm prose.
+### Status fields
 
 
-## Federated code intelligence
+`atomic realm status --json` reports:
 
-A wiki realm can also carry a federated symbol graph. Running `atomic code index` at the realm root indexes each non-excluded member repo into a per-repo SQLite db under `<realm>/.atomic/<key>.db` — nothing is written into any member. Members whose status is `pending` or whose path is under `trash/` are seeded with `exclude = true` and skipped. Query verbs (`search`, `callers`, `callees`, `impact`, `explore`) then fan out across indexed members and group results under `[<key>]` headers. Use `--only`/`--exclude` to filter to specific members.
+| Field | Meaning |
+|-------|---------|
+| `realm_root`, `realm_id`, `state_root` | Your realm directory, its shared identity, and its local state directory. |
+| `clone_path`, `remote`, `branch`, `head` | The managed checkout, bound remote and branch, and local HEAD. |
+| `paths` | Per path: `path`, `source`, `kind`, `state` and a `drift` flag. State is `linked`, `available` (received, not linked), `conflicting`, or `pending`. |
+| `changes` | Checkout paths with Git `index` and `worktree` codes. `?` means untracked. |
+| `conflicts` | Unmerged `source` paths and their realm `path` where mapped. |
+| `cached_remote` | Last observed `head`, `ahead`, `behind`, `divergence_known` and `last_success`. Treat ahead and behind as unknown unless `divergence_known` is true. Absent before the first observation. |
 
-The realm index lists members and buckets; the code index provides a queryable symbol graph. Neither writes into member repos.
+### Exit codes and recovery
 
-See [Code intelligence](/reference/code-intel#wiki-realm-federation) for the full contract: position-sensing, storage layout, fan-out output format, filtering, session-awareness block, and federation boundaries.
+
+| Condition | Result and next step |
+|-----------|----------------------|
+| Success, help, or a preview | Exit `0`. A `status` report with drift or conflicts still exits `0`. |
+| Interactive `share` declined | Exit `0`. `Publication cancelled.` means nothing was published. `Local cutover cancelled.` means the snapshot is published but your local originals are not yet replaced: check `status`, then rerun `share` with the same paths. |
+| `link` declined, bad arguments, stale review, or failure | Exit `1`. Read the message. To approve a changed plan, run a new `--dry-run`. |
+| `sync` reports a conflict | Resolve and finish the merge with `git -C <checkout>`, then run `sync` again. A network or authentication failure keeps your local commits. |
+| `share` published but local replacement is pending | Rerun `share` with the same paths and flags. `sync` does not finish it. |
+| The checkout has unrelated edits or unpublished commits | A new selection cannot be added until they are published. |
+
+### Native activation and write access
+
+
+Linking a team skill, command or agent is a separate approval from reading it. Trust covers updates to the units you selected from the same remote. It does not accept new units, install remote hooks, connect MCP servers or grant tool permissions. Whether a harness picks linked files up at startup depends on the harness; see [Share a realm](/guides/realm-sharing#start-a-session).
+
+A harness can refuse to write through a link because the real file lives in the managed checkout. Preview `atomic realm link <path> --dry-run` to see the checkout path, then add it to your local settings and start a fresh session. Atomic does not change these permissions.
+
+| Harness | Setting |
+|---------|---------|
+| Claude Code | `.claude/settings.local.json`: [`permissions.additionalDirectories`](https://code.claude.com/docs/en/permissions#working-directories) |
+| Codex | `.codex/config.toml`: `sandbox_mode = "workspace-write"` and [`sandbox_workspace_write.writable_roots`](https://developers.openai.com/codex/config-reference) |
+
+```json
+{ "permissions": { "additionalDirectories": ["/Users/you/.atomic/realms/acme"] } }
+```
+
+```toml
+sandbox_mode = "workspace-write"
+
+[sandbox_workspace_write]
+writable_roots = ["/Users/you/.atomic/realms/acme"]
+```
+
+Claude's Edit and Write tools [refuse a symlink at the final file path](https://code.claude.com/docs/en/permissions#writes-through-a-symlink) even with this setting. For a single linked file, edit the resolved target and leave the symlink.
+
+
+## Older realms
+
+
+If your realm has a `wiki/` folder from an earlier version, keep it or archive it like any other content folder. Atomic leaves it and its Git history alone. The first explicit `atomic wiki scan` carries your local bucket registrations over to the root `index.md`. Sharing a `wiki/` folder publishes a snapshot without its `.git`; Atomic keeps the original repository and history in a local backup, and `atomic realm unlink` can restore it.
+
+The first scan after upgrading also adds an `index.md` to every folder of each registered bucket.

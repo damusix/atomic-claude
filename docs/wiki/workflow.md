@@ -50,3 +50,21 @@ flowchart LR
 
 
 The docs step uses a scratch scan and the task diff to find affected pages and rules. Accept the baseline only after review. `/refresh-wiki` also supports an on-demand repo refresh. Edit bundled prompts in `context/`.
+
+## Contracts moved from the public pages
+
+
+Public pages state the user-facing behavior. These are the mechanics behind it.
+
+| Contract | Detail | Source |
+|---|---|---|
+| Scratchpad writes | Only the orchestrator writes the bundle. Subagents read `BRIEF.md` and the spec and report back. `BRIEF.md` is overwritten each iteration, `STATE.md` is append-only (one entry per iteration plus the loop's base SHA, which scopes the finalize wiki refresh to this task), and `FOLLOWUPS.md` takes `F-1`, `F-2`, … entries after any reviewer pass with findings. Closed entries stay, marked with the iteration and commit. There is no `GOAL.md` or `PLAN.md`; the spec serves. | [`cmd_scratchpad.go`](../../atomic/cmd/atomic/cmd_scratchpad.go), [`context/commands/implement.md`](../../context/commands/implement.md) |
+| Deferred findings | At the end the ledger is triaged. A deferred finding becomes `<state-root>/project/followups/<id>.md`, committed and loaded into later sessions. | `implement.md` |
+| Review gates | The reviewer gets the task-only checkpoint patch. A checkpoint commits only on `PASS`; `CHANGES_REQUESTED` starts another round with blocking findings as focus. The same signal for two rounds offers `/pressure-test`, the strategist, or continue. Outside Autopilot only explicitly advisory polish may wait; Autopilot fixes every finding at the gate that reports it. | `implement.md`, `autopilot.md` |
+| Audit and baseline | Scan and diff before the docs update, so the final audit sees the doc changes. The audit runs once. If audit fixes change scope, rescan against the original baseline, checkpoint-review the fixes without rerunning the audit, and accept the new scan only after the required docs pass review. Ad-hoc source and prompt commits follow the same documentation and baseline rules. | `implement.md` |
+| Direct edits | Outside an implementation command, `atomic-verify` gates a completion claim and an independent `atomic-reviewer` must pass the exact task-only patch before commit unless it already has. | `context/skills/atomic-verify` |
+| Spec sections | Full specs carry `## Change tree`, `## Outline`, `## Flows` (links to design flows plus uncovered ones), and `## End-to-end proof`; the reviewer walks the delivered work against the outline. | `atomic-plan.md` |
+| Business rules | `docs/business/<domain>.md` gains a rule only when a human stated it; the design records agent assumptions under `## Assumptions`. | `atomic-plan.md` |
+| Worktree default | `config.WorktreeDir`: `off` verbatim; absolute as-is; relative joined to the repo root; else `.claude/worktrees` under Claude and `<state-root>/worktrees` elsewhere. `/implement` offers isolation for significant work on a clean tree. | [`docs/wiki/config.md`](config.md) |
+| Agent overrides | `atomic config agents` writes `[<harness>.agents.<name>]`, then converges each enrolled edited harness through the `atomic harness repair` lifecycle (lifecycle lock, journal, ledger digest of the written bytes). A manually edited managed agent is backed up under `~/.atomic/backups/<operation>/`. A legacy unadopted Claude install is re-patched in place. Doctor category 9 (`config`) warns on unenrolled, `unsupported`, or malformed overrides. Delivery evidence: [`docs/research/harness-capability-matrix.md`](../research/harness-capability-matrix.md#agent-delivery). | [`docs/wiki/config.md`](config.md), [`docs/wiki/harness.md`](harness.md) |
+| Output style | The shipped style is [`context/output-styles/atomic.md`](../../context/output-styles/atomic.md): a short voice paragraph, the answer pattern, and a ten-route format table. `keep-coding-instructions: true`. Seeding: `SeedOutputStyleInDir`, user-level `~/.claude` only, gated by `output_style.seed`, no seeded-once marker. | [`docs/wiki/config.md`](config.md), [`docs/wiki/bundle.md`](bundle.md) |

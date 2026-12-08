@@ -10,6 +10,8 @@ Group paths and symbols by responsibility, not file type. Give headings specific
 
 ## Shapes and evidence
 
+After the opening paragraph, show the thing before you explain it: a diagram, table, transcript, or screenshot first, then the prose that connects them. A process that meets the table below and has no diagram is unfinished.
+
 Use paragraphs for reasoning, lists for enumerable facts, tables for comparisons, and diagrams for relationships. Read `mermaid.md` before writing a Mermaid block. In a `docs/` draft, these forms are required:
 
 | Draft | Form |

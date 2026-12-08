@@ -1,89 +1,142 @@
-# Retro
+# Retros
 
 
-Use `/retro` to review the current session, or `/retro <focus>` to narrow the review. It proposes changes with evidence and applies only those you approve.
+A retro is a look back at a work session to fix what went wrong, so it doesn't happen again. Run `/retro` at the end of a session. Atomic spots where you had to correct the agent, repeat yourself, or watch something fail, and proposes a concrete fix, like a new rule in `CLAUDE.md`. You approve each fix; nothing changes on its own.
 
-Ask to review past sessions to include historical evidence. Ask to check earlier decisions to see which approved changes are still in place. These are independent requests; neither is part of the default review.
+```
+/retro            review this session
+/retro <focus>    review one part of it, e.g. /retro review loops
+```
 
-When updating an existing install, approve removal of the old `retrospective-learning.md` command if the installer offers it. If the old command remains, remove that file from the harness's installed commands directory. This does not remove your run records.
+## How a retro runs
+
+
+```mermaid
+flowchart TD
+    Start["/retro"] --> Q{"Did you ask for<br/>past sessions?"}
+    Q -->|no| Now["Read this session"]
+    Q -->|yes| Hist["Export past sessions<br/>(atomic retro extract)"]
+    Now --> Find["Find friction:<br/>corrections, repeated asks, failures"]
+    Hist --> Find
+    Find --> Prop["Propose fixes,<br/>each with its evidence"]
+    Prop --> You{"You decide<br/>each one"}
+    You -->|accept / modify| Apply["Apply and verify"]
+    You -->|skip| Rec
+    Apply --> Rec["Record decisions in<br/>~/.atomic/retro-runs/"]
+```
+
+
+## What a proposal looks like
+
+
+Each proposal names the evidence, the file to change, and the exact change. Illustrative: a proposal from a session in `shop-api`, the example repo of the fictional Acme Coffee shop, at `/Users/you/acme/shop-api`:
+
+```
+1. You corrected the test command twice.
+   Evidence: "I said python3 -m unittest. There is no pytest in this repo."
+   Target:   CLAUDE.md
+   Change:   + Run tests with `python3 -m unittest`. This repo has no pytest.
+   [accept] [modify] [skip]
+```
+
+| Friction it looks for | Fix it might propose |
+|---|---|
+| You corrected the agent on the same thing | A rule in `CLAUDE.md` or the project's steering |
+| You repeated the same request | A command, skill, or setting |
+| A step failed the same way | A hook, a check, or a changed instruction |
+| A problem in Atomic itself | An issue via `/report-issue-with-atomic` |
+
+If nothing needs fixing, it says so.
+
+
+## Ask for more
+
+
+Two reviews run only when you ask for them:
+
+```mermaid
+flowchart TD
+    R["/retro"] --> A["review past sessions<br/>(last 30 days, this project)"]
+    R --> B["check earlier decisions<br/>(still in place?)"]
+```
+
+Checking earlier decisions reads the records from past retros and compares each with your files today:
+
+```mermaid
+flowchart TD
+    D["Accepted change<br/>from a past retro"] --> T{"What the file<br/>shows now"}
+    T -->|text still there| OK["Still in place"]
+    T -->|text changed| CH["Changed:<br/>is the intent kept?"]
+    T -->|file moved or missing| UN["Unverified"]
+```
+
+A change that drifted is reported with the original decision. Atomic proposes a fix only if the intent no longer holds, and applies it only with your approval.
+
 
 ## Export session history
 
 
-`atomic retro extract` writes a numbered Markdown file (or size-balanced shards) with user messages, slash-command invocations, and `Skill` and `Agent` calls from Claude Code sessions. The retro uses this export only for cross-session review.
+`atomic retro extract` is what `/retro` runs to read past sessions. You rarely need it yourself.
 
-    atomic retro extract --since 2026-08-19 --out out.md
-    atomic retro extract --shards 4 --out "$SCRATCH/history.md"
-    #   -> history.1.md … history.4.md, one shard per scanner
+```mermaid
+flowchart TD
+    T["Claude Code<br/>transcripts"] --> X["atomic retro extract"]
+    X -->|keeps| K["your messages<br/>slash commands<br/>Skill and Agent calls"]
+    X -->|drops| D["tool output<br/>assistant text<br/>subagent traffic"]
+    K --> O["numbered Markdown<br/>one section per session"]
+```
 
-
-## Usage
-
-    atomic retro extract [--since <date>] [--project <glob>] [--shards N] [-o <file>]
+```bash
+atomic retro extract --since 2026-12-01 --out out.md
+atomic retro extract --since 2026-12-01 --shards 2 --out history.md    # history.1.md, history.2.md
+```
 
 | Flag | Default | What it does |
-|------|---------|--------------|
-| `--since` | newest `~/.atomic/retro-runs/*.json`'s `run_ts`, else 30 days before now | Keep sessions modified at or after local midnight of this date. Accepts `YYYY-MM-DD` or RFC 3339. |
-| `--project` | none | Keep only project dirs whose slug matches this shell-style glob (`*`, `?`, `[...]`). |
-| `--shards` | 0 (single file) | Split output into N size-balanced files. Requires `-o`; each session stays whole, never split across shards. |
-| `-o`, `--out` | stdout | Write to this file instead of stdout. With `--shards N`, the stem and extension of this path name `<stem>.1<ext>` … `<stem>.K<ext>`, where K is N capped at the number of sessions kept. |
+|---|---|---|
+| `--since <date>` | Last retro run, else 30 days ago | Keep sessions modified on or after this date. `YYYY-MM-DD` or RFC 3339. |
+| `--project <glob>` | all | Keep projects whose slug matches. The slug is the working directory with `/` replaced by `-`. |
+| `--shards N` | one file | Split into N size-balanced files. Needs `-o`. A session is never split. |
+| `-o`, `--out <file>` | stdout | Write here. Shards are named `<stem>.1<ext>` … `<stem>.N<ext>`. |
 
-The extractor never writes to `~/.atomic/retro-runs/`. It only reads the newest file there for the `--since` default, and a file it cannot parse counts as absent. Whichever date it picks, `--since`, the last run, or the 30-day fallback, it names the source on stderr:
+| Exit code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Runtime error, such as an unreadable projects directory or unwritable output |
+| 2 | Usage error: bad `--since`, `--shards` below 1 or without `--out`, unknown flag |
 
-    since: 2026-08-19 (last retro run)
-    since: 2026-07-21 (no retro run log, 30-day default)
 
-`--project` matches the project directory's slug (the session's `cwd` with every `/` folded to `-`), not the real path. A glob written against a path, `*/foo*`, matches nothing; the summary then reports zero sessions kept.
+### Output
 
 
-## Output shape
-
-One numbered markdown document, one section per session, sessions ordered by first timestamp:
+Every line carries its number, so a finding can cite `history.2.md:8`. This is `history.2.md` from the second command above, run on three sample sessions in `shop-api` and `shop-web`, the two repos of the example realm at `/Users/you/acme`:
 
 ```
-    1 | # retro extract — since 2026-08-19 — 12 sessions, 6 projects — shard 2/4
+    1 | # retro extract — since 2026-12-01 — 3 sessions, 2 projects — shard 2/2
     2 |
-    3 | ## 2026-09-06 · /Users/example/projects/widget
-    4 | session: 6f2c-... · first: 2026-09-06T20:44:43Z · last: 2026-09-06T21:03:11Z · 9 entries
+    3 | ## 2026-12-03 · /Users/you/acme/shop-api
+    4 | session: b81d03c7-92aa-4e3f-8d60-5c1e7f4a9d22 · first: 2026-12-03T10:02:00Z · last: 2026-12-03T10:41:09Z · 3 entries
     5 |
-    6 | [09-06 20:44] /model
-    7 | [09-06 20:45] user: make the fix without touching the fixture
-    8 | [09-06 20:45] agent: atomic-implementer — Fix the failing test
-    9 | [09-06 20:51] user: no, I said without touching the fixture. …[+412 chars]
+    6 | [12-03 10:02] /atomic-plan add a discount code to checkout
+    7 | [12-03 10:20] skill: atomic-tdd
+    8 | [12-03 10:41] user: use python3 -m unittest again, you ran pytest
+    9 |
+   10 | ## 2026-12-04 · /Users/you/acme/shop-web
+   11 | session: 0c47e9d5-18b2-45fa-a3c9-7e6b2d1f8a33 · first: 2026-12-04T09:15:00Z · last: 2026-12-04T09:31:27Z · 2 entries
+   12 |
+   13 | [12-04 09:15] user: show the discount line in the checkout summary
+   14 | [12-04 09:31] user: no, the API returns cents. Divide by 100 only when you render.
 ```
 
-Every physical line carries its own right-aligned line number, so `sed -n '9p' out.md` returns line 9 exactly. A scanner answers `history.2.md:9 correction` instead of retyping the quote; the orchestrator recovers the text with the same `sed` call. Messages over 800 characters are cut at a rune boundary with a `…[+N chars]` marker; continuation lines of a multi-line message are indented four spaces.
+
+### Limits
 
 
-## What is dropped
+| Case | What happens |
+|---|---|
+| Message over 800 characters | Cut, with a `…[+N chars]` marker |
+| Malformed row | Skipped and counted on stderr |
+| Row over 16 MiB | Ends that session's scan |
+| Subagent transcripts | Not read |
+| Unknown wrapper tag | Shown as a plain `user: <tag …` line; report it with `/report-issue-with-atomic` |
 
-| Row | Disposition |
-|-----|-------------|
-| Tool output threaded as a user row (`tool_result` block) | drop |
-| Subagent traffic (`isSidechain`) | drop |
-| Skill-prompt expansion, local-command caveat, image note (`isMeta`) | drop |
-| Compaction summary (`isCompactSummary`) | drop |
-| Local command echo, background-task notice, bash mode, peer-session message (leading `<local-command-stdout>`, `<local-command-caveat>`, `<task-notification>`, `<bash-input>`, `<bash-stdout>`, `<bash-stderr>`, `<agent-message`, `<cross-session-message`) | drop |
-| `<system-reminder>…</system-reminder>` block inside typed text | strip the block, keep the rest |
-| Slash command (`<command-name>` / `<command-message>`, optional `<command-args>`) | one line, `/name args` |
-| Typed text | keep, truncated at 800 characters |
-| Assistant `Skill` / `Agent` tool call | one line each |
-| Assistant `text`, `thinking`, any other tool call | drop |
-
-Subagent transcripts live one directory deeper, at `<slug>/<uuid>/subagents/`, and are never read: only files directly inside a project directory count.
-
-
-## Exit codes
-
-| Code | Meaning |
-|------|---------|
-| 0 | success |
-| 1 | runtime error (projects dir unreadable, output unwritable) |
-| 2 | usage error (unparsable `--since`, `--shards < 1`, `--shards` without `--out`, unknown verb or flag) |
-
-Rows up to 16 MiB parse. A malformed row is skipped and counted in the stderr summary, never fatal; a row past 16 MiB ends that session's scan, counts as one unparsable row, and the session's remaining rows are lost.
-
-
-## What can go wrong
-
-Claude Code adds new wrapper tags around injected content from time to time. A tag the extractor does not recognize renders as a plain `user: <tag ...` line instead of being dropped or turned into a clean entry. A shard showing raw tags means the drop list in `extract.go` needs a new entry; file it with `/report-issue-with-atomic`.
+If an update offers to remove the old `retrospective-learning.md` command, approve it. If it stays, delete that file from your harness's commands folder. Your retro records are not affected.

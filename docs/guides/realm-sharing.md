@@ -1,206 +1,405 @@
 # Share a realm
 
-Share selected capture buckets, documents, and team guidance through Git while each developer works in their own realm. Atomic links the selected paths to a separate Git checkout. Your realm index, member repositories, private instructions, and harness settings stay local.
 
-## Publish a team bucket and join the realm
+Sharing gives your teammates some folders from your realm without giving them everything. A *realm* is one folder that holds your repos and your notes, and a *bucket* is a folder in it for one kind of note, such as `research/`. You pick folders, Atomic publishes a copy of them to a Git remote (a repository you create just to hold them), and each teammate links them into their own realm. Your repos, your realm's homepage and your private folders stay on your machine.
 
 
-1. Create an empty Git remote for the realm. Leave it uninitialized: no README, license, or first commit. Use a separate remote from your member repositories. The publisher needs push access, and anyone who joins needs read access (and push access to publish changes).
-2. From your existing realm root, publish a bucket whose contents you have reviewed. This example uses a registered `sops/` bucket. If you do not have one, run `atomic wiki bucket add sops` and add material written for the team. Replace the URL with the remote you created. The first branch defaults to `main`.
+## What a teammate receives
 
-   ```sh
-   remote=https://git.example.org/acme/team-realm.git
-   atomic realm share sops/ --remote "$remote"
-   ```
 
-3. From a separate local realm root, a colleague joins and chooses which received paths to link. To start with an empty directory under the default state layout, create `.atomic/atomic.toml` with `scope = "realm"`. Leave the intended link destinations free.
+Every example on this page uses Acme Coffee, a fictional online coffee shop. Sam, its backend developer, keeps six buckets in his `acme` realm. Three are for the whole team: `research/`, `facts/` and `tickets/`. `people/` holds customer and supplier contact details, so it stays private, and `images/` and `content-ideas/` are not ready yet. He shares the first three. Maria, the frontend developer, has her own realm with the `shop-web` repo and a private `content-ideas/` bucket.
 
-   ```sh
-   remote=https://git.example.org/acme/team-realm.git
-   atomic realm join "$remote"
-   atomic realm link sops/
-   atomic realm status
-   ```
-
-   `join` downloads and validates the remote's default branch and previews destinations. It does not install links, run downloaded settings, or touch member repositories. `link` asks you to trust the reviewed selection before it installs symlinks. Check that the paths you approved are linked in `status`.
-
-With a terminal, `atomic realm share` and `atomic realm link` open selection wizards when you omit paths. Naming paths in the command preselects them but still asks for confirmation. Check the destination, contents, exclusions, and local effects before approving. Review the contents themselves: selecting a path does not scan its text for secrets.
-
-### Approve the exact plan without a prompt
-
-Use a dry run with explicit paths. For a first `share`, give the remote explicitly, as in the example above. Read the preview and copy the full token after `Review digest:`. For example, a colleague linking the team bucket would run:
-
-```sh
-atomic realm link sops/ --dry-run
-# After approving the preview, replace DIGEST with its full sha256:… token.
-atomic realm link sops/ --yes --review DIGEST
+```
+Sam's realm before             Sam's realm after
+acme/                          acme/
+├── content-ideas/             ├── content-ideas/
+├── facts/                     ├── facts -> ~/.atomic/realms/acme/facts
+├── images/                    ├── images/
+├── people/                    ├── people/
+├── research/                  ├── research -> ~/.atomic/realms/acme/research
+├── shop-api/                  ├── shop-api/
+├── shop-web/                  ├── shop-web/
+└── tickets/                   └── tickets -> ~/.atomic/realms/acme/tickets
 ```
 
-For `share`, use the same paths, remote, and branch in both invocations. If an agent is running the commands, have it show you the preview and get your approval before applying it. A dry run changes nothing. If the digest changes or Atomic refuses the approval, review a fresh preview instead of reusing the old token. See the [realm sharing CLI reference](/reference/realm-wiki#realm-sharing-cli) for flags and exit behavior.
+`research`, `facts` and `tickets` are now links to a separate folder called the managed checkout. It is a Git clone that Atomic keeps for you, normally under `~/.atomic/realms/<name>/`. Sam edits `acme/research/` as before, and the edits land in the checkout. His original folders are kept as backups under `acme/.atomic/realm-share-backups/`.
 
-## Know which files you are editing
+What went to the Git remote is the content of the three buckets and one file, `realm.toml`, that describes the share:
 
-This realm shares a team bucket, one document, and team guidance. The root index and private capture bucket stay local. The optional Claude files appear only when set up locally.
-
-```text
-~/work/acme/                                logical realm, not a Git checkout
-├── AGENTS.local.md                         real file, your private realm guidance
-├── AGENTS.md                               local steering, if present
-├── CLAUDE.md                               optional local loader
-├── .claude/settings.local.json              optional local settings
-├── .codex/config.toml                      optional trusted local settings
-├── .atomic/                                default per-realm state directory
-│   ├── atomic.toml                         local realm configuration
-│   ├── realm-share.toml                    private binding, trust and receipts
-│   └── realm-share-backups/                 retained originals, when present
-├── .agents/realm.md                        symlink to the team guidance
-├── index.md                                local index of member repos and usable buckets
-├── sops/                                   symlink to the shared team bucket
-├── glossary.md                             symlink to one shared file
-├── scratch/                                private capture bucket
-└── repos/billing-api/                       independent member Git repository
-
-~/.atomic/realms/acme/                      managed Git checkout, separate from the realm
-├── .git/                                   shared history from the first publication
-├── realm.toml                              portable identity, mappings and selected definitions
-├── .agents/realm.md                        team guidance bytes
-├── sops/                                   shared team procedures
-└── glossary.md                             shared file bytes
 ```
-
-Run `atomic where --json` for the realm's resolved `state_root` if you [use a different state directory](/reference/concepts#state-root-resolution-order). Run `atomic realm status` for the managed checkout path. One local realm binds to one managed checkout. Each developer has a separate local realm, checkout, and binding; the remote exchanges commits between their checkouts. Use realm-local paths for work and the checkout path for permission settings or explicit Git recovery.
-
-| Selection | What happens when you edit or add content |
-|---|---|
-| A directory such as `sops/` | Changes and new descendants land in the checkout through the directory symlink. `sync` includes eligible descendants without new symlinks, subject to exclusions and Git ignore rules. |
-| A single file such as `glossary.md` | Only the selected file is shared. An editor that saves by renaming a new file over the final path can replace the symlink instead of updating the target. Use an editor that preserves the symlink. Check `status` to diagnose a replaced link. |
-| A path outside the selection | It stays local until you share it explicitly. Member repositories keep their own Git history and are neither imported nor synchronized. |
-
-Atomic does not allow the realm root `index.md` to be shared. It can contain links to private members and buckets. Select an authored document or capture folder instead.
-
-Open linked roots explicitly when searching. Generic recursive tools may skip directory symlinks; Atomic's wiki and browser views use declared roots and do not follow arbitrary nested links. Realm sharing requires native symlink support. Atomic stops if it cannot create or safely manage links; it does not substitute copies.
-
-## Add another shared bucket later
-
-
-From the colleague's bound realm, register a second bucket. Fill in its purpose and conventions in `team-notes/index.md` and keep any private guidance local. Registration alone does not change shared files or team instructions.
-
-```sh
-atomic wiki bucket add team-notes
-atomic wiki bucket list
-# Add material to team-notes/ and review it before publishing.
-atomic realm share team-notes/
+acme-realm.git
+├── realm.toml
+├── facts/
+│   ├── company/
+│   ├── index.md
+│   ├── products/
+│   ├── returns.md
+│   └── shipping.md
+├── research/
+│   ├── index.md
+│   ├── payment-providers/
+│   └── subscription-pricing/
+└── tickets/
+    ├── 1042-checkout-timeout.md
+    ├── 1043-refund-email.md
+    ├── 1044-discount-code-field/
+    └── index.md
 ```
-
-This second `share` reuses the bound remote and branch. It requires a clean checkout with existing work published first. The reviewed publication includes the bucket directory and its portable registration together. Atomic links the publisher's local `team-notes/` only after successful publication.
-
-The first developer receives the bucket without activating it locally:
-
-```sh
-atomic realm sync
-atomic realm status
-atomic realm link team-notes/
-```
-
-`sync` receives the new mapping and bytes, and `status` shows the path as available but unlinked if its destination is free. Review it before linking. If you already have a private `team-notes/`, Atomic reports a collision and preserves its files and registration. Leave the received bucket unlinked until you have deliberately resolved the local name and path conflict. See [capture buckets](/reference/realm-wiki#capture-buckets) for registration and listing behavior.
-
-## Existing shared `wiki/` folders
-
-
-An older realm can still use its existing `wiki/` as a content folder. It is not the realm index. Wiki pages can quote private notes or describe private repos, and Atomic does not redact prose or remove it from Git history.
-
-If that existing folder was built for the team, review its contents before selecting `wiki/`. Colleagues run `atomic realm sync` and review `atomic realm link wiki/` before linking it. Use only team-approved sources for new content: eligible edits in that folder go through `sync` without a new selection.
-
-For an existing `wiki/` with a real `.git` directory, Atomic publishes a snapshot without `.git` and retains the original repository and its history in a local backup. Later shared edits belong to the managed checkout's history. `atomic realm unlink` can restore the original repository.
-
-
-## Choose what a fresh agent session loads
-
-Write team guidance in `.agents/realm.md`, the only shareable realm instruction file. Keep the realm root's `AGENTS.md` local and regular. `AGENTS.local.md` holds private startup guidance, and native loaders and settings also stay local. Review the team text before publishing; Atomic does not separate mixed prose for you.
-
-Use `atomic realm share` to publish the reviewed selection. Never stage or commit personal instructions or native loaders in the managed checkout. A direct Git commit bypasses Atomic's selection checks.
-
-```sh
-atomic realm share .agents/realm.md .agents/skills/review/ .agents/commands/triage.md .agents/agents/reviewer.md
-```
-
-Teammates use `sync` to receive the sources and `link` to review the units they want. A skill selection includes its reviewed supporting files; dependencies outside that unit need their own selection. Select individual units or expand the current units in the terminal wizard. An ordinary prompt file can be shared without registering a command.
-
-Read the source and native destinations in the preview. Invocation can run tools or scripts under existing permissions. Trust covers updates to selected units from the same remote, while new units need their own approval. Linking does not grant tool permissions, install remote hooks, connect MCP servers, or replace your local artifacts. User-owned collisions stop activation rather than overwriting local entries.
-
-### Startup guidance and native artifact limits
-
-Start a fresh session at the realm root. The registered harness, its version, and its native trust requirements determine what it loads. A source can be linked and readable even when native activation is unsupported. Use `status` to distinguish them; do not assume that activation carries across a member repository boundary.
-
-| Harness | Startup guidance | Native artifacts at the realm root |
-|---|---|---|
-| Claude Code 2.1.328 | The [startup probe](https://github.com/damusix/atomic-claude/blob/main/atomic/internal/runtimeproof/realm_sharing_claude_test.go) observed both developers' requests carrying the same team guidance and only their own private guidance. | The [reviewed-link probe](https://github.com/damusix/atomic-claude/blob/main/atomic/internal/runtimeproof/realm_artifacts_claude_test.go) observed a slash skill, a slash command, and a primary agent selected with `--agent`. Child delegation was not established. |
-| OMP 18.22.2 | The [startup probe](https://github.com/damusix/atomic-claude/blob/main/atomic/internal/runtimeproof/realm_sharing_omp_test.go) observed both instruction sources in an enrolled primary session. | The [artifact probe](https://github.com/damusix/atomic-claude/blob/main/atomic/internal/runtimeproof/realm_artifacts_omp_test.go) observed a slash workflow expand in print mode. The skill was listed but explicit invocation was not verified; neither was agent invocation. |
-| Codex 0.147.0 | The [startup probe](https://github.com/damusix/atomic-claude/blob/main/atomic/internal/runtimeproof/realm_sharing_codex_test.go) observed both sources only after approving the installed native startup hook's current hash. Link approval does not provide that approval. | The [reviewed-link probe](https://github.com/damusix/atomic-claude/blob/main/atomic/internal/runtimeproof/realm_artifacts_codex_test.go) observed a listed skill whose body reached the request on explicit selection. Realm command and agent activation were not established. |
-
-These startup and artifact claims describe the [recorded capabilities](https://github.com/damusix/atomic-claude/blob/main/atomic/internal/harness/capability.go) and model input observed in loopback fixtures. They do not establish a hosted model response or file-write access.
-
-Claude's optional startup hook does not grant write access. When Claude is enrolled, `claude` is on `PATH`, and you trust the selected `.agents/realm.md`, Atomic can register a local `SessionStart` hook. The hook reads validated team text; a local `CLAUDE.md` imports `AGENTS.local.md` for private guidance. If you enroll or install Claude after linking, review the instruction link again to add the hook without replacing a correct symlink. Linking content alone does not install a Claude loader or hook. Unlink removes Atomic's owned shared startup registration and keeps personal text and unrelated hooks.
-
-### Save permission to write through a link
-
-A harness can resolve `sops/page.md` to a file outside the local realm and refuse a write. Preview `atomic realm link sops/ --dry-run`, or substitute the path you intend to edit, to find the resolved managed checkout. Add the absolute checkout path from the preview to your local settings. The examples use `/home/alex/.atomic/realms/acme`. Merge the entry into your existing settings and keep it off the shared remote. Atomic does not grant directory permissions.
-
-**Claude Code:** In the realm's `.claude/settings.local.json`, add the checkout to [`permissions.additionalDirectories`](https://code.claude.com/docs/en/permissions#working-directories):
-
-```json
-{
-  "permissions": {
-    "additionalDirectories": ["/home/alex/.atomic/realms/acme"]
-  }
-}
-```
-
-**Codex:** In the trusted realm's local `.codex/config.toml`, use [`workspace-write`](https://developers.openai.com/codex/config-reference) and add the checkout to its writable roots:
 
 ```toml
-sandbox_mode = "workspace-write"
+version = 1
+id = 'NJ62HVUBFSTCWS6YBOJXRG4FBQ'
 
-[sandbox_workspace_write]
-writable_roots = ["/home/alex/.atomic/realms/acme"]
+[[members]]
+key = 'shop-api'
+path = 'shop-api'
+
+[[members]]
+key = 'shop-web'
+path = 'shop-web'
+
+[[buckets]]
+name = 'facts'
+path = 'facts'
+
+[[buckets]]
+name = 'research'
+path = 'research'
+
+[[buckets]]
+name = 'tickets'
+path = 'tickets'
+
+[[mappings]]
+source = 'facts'
+destination = 'facts'
+kind = 'directory'
+
+[[mappings]]
+source = 'research'
+destination = 'research'
+kind = 'directory'
+
+[[mappings]]
+source = 'tickets'
+destination = 'tickets'
+kind = 'directory'
 ```
 
-Start a fresh session at the realm root after saving. The saved settings supply the directory without `--add-dir`. Normal tool approvals, filesystem permissions, and managed policies still apply. Check access with an intended edit to a regular file under the linked directory. A startup hook is not required.
+The `[[members]]` entries are only the names and relative paths of Sam's repos. They carry no code and no history.
 
-Claude's native Edit and Write tools [refuse a symlink at the final file path](https://code.claude.com/docs/en/permissions#writes-through-a-symlink), even with the directory grant. For an individually linked file, edit the resolved target with an authorized tool and leave the realm symlink in place.
+Maria joins, reviews, then links. Her realm before and after:
 
-On macOS, the native write probes for [Claude Code 2.1.328](https://github.com/damusix/atomic-claude/blob/main/atomic/internal/runtimeproof/realm_wiki_claude_write_test.go) in `acceptEdits` mode and [Codex 0.147.0](https://github.com/damusix/atomic-claude/blob/main/atomic/internal/runtimeproof/realm_wiki_codex_write_test.go) in `workspace-write` mode each wrote through `wiki/` with its saved grant. Both denied the write without the grant. The probes used loopback, with no hosted model, `--add-dir`, or startup hook.
+```
+Maria's realm before           Maria's realm after
+acme/                          acme/
+├── .atomic/                   ├── .atomic/
+├── content-ideas/             ├── content-ideas/
+├── index.md                   ├── facts -> ~/.atomic/realms/acme/facts
+└── shop-web/                  ├── index.md
+                               ├── research -> ~/.atomic/realms/acme/research
+                               ├── shop-web/
+                               └── tickets -> ~/.atomic/realms/acme/tickets
+```
 
-The [original macOS OMP experiment](/research/realm-sharing-symlinks) observed reads, edits, new files, and follow-on local work without an extra directory grant. It did not use the current startup adapters or establish write behavior for other harnesses.
+Her `content-ideas/` is untouched. After she runs `atomic wiki scan`, her homepage (`acme/index.md`) lists the new buckets next to her own content, and it lists her `shop-web` but no `shop-api`, because she has no such repo:
 
-## Exchange edits and handle conflicts
+```
+## Members
 
-Edit through the local link, then run `atomic realm sync` to exchange changes explicitly. `sync` commits only declared content and the shared definition. It does not install links or operate on member repositories. It also receives new commits when you have no edits to publish.
+- [shop-web](shop-web/)
 
-When a bound realm has unpublished shared changes, the installed Claude Code, Codex, or OMP startup hook can show a reminder. It appears at most once per local calendar day per realm, across harnesses, when you open a fresh session. The hook checks only local state. It does not fetch, publish, or ask for confirmation.
+## Buckets
 
-Use `atomic realm status` before acting on surprising output. It reports link ownership and drift, pending paths, local changes, conflicts, and native activation. `Cached remote (not queried)` is the last observation, not a live remote check. Ahead and behind may be unknown. `status` neither fetches nor writes.
+- [content-ideas](content-ideas/index.md) - Ideas for the Acme blog and newsletter, one file per idea, each linking to the facts, research and images it needs.
+- [facts](facts/index.md) - Things that are true about Acme Coffee that the agent must look up rather than guess, covering shipping, returns,…
+- [research](research/index.md) - Questions being investigated to back a decision, worked in three stages from raw sources to a one-page recommendation.
+- [tickets](tickets/index.md) - Support tickets exported from the support desk, one file per ticket or one folder when a ticket has attachments.
+```
 
-If `sync` reports a merge conflict, it leaves the Git merge open and names the realm-local and checkout-relative paths. Resolve the files in the checkout reported by Atomic, not in a member repository. For a conflict in the shared bucket:
+```mermaid
+sequenceDiagram
+    participant A as Sam
+    participant R as Git remote
+    participant M as Maria
+    A->>R: share research/, facts/, tickets/ (first publish)
+    M->>R: join (download and review, no links)
+    M->>M: link the three buckets (trust, then symlink)
+    M->>R: sync (publish her edit)
+    A->>R: sync (receive her edit)
+```
+
+Every person has their own realm, checkout and binding. The remote only exchanges commits between checkouts. Symlinks need native support; Atomic stops rather than falling back to copies.
+
+
+## What is and is not shared
+
+
+| Shared | Stays on your machine |
+|--------|-----------------------|
+| The files under each path you select, for a directory also new files added to it later (minus Git-ignored files) | Your realm's `index.md`. Atomic refuses to share it: `path "index.md" overlaps the local realm index` |
+| A single file you select, only that file | Member repositories: `nested Git repository at "shop-api"`. Their names and relative paths still appear in `realm.toml` |
+| `realm.toml`: realm ID, the paths you share, bucket names, member names and paths | Buckets you did not select, such as `people/` |
+| Team instructions in `.agents/realm.md` (see [below](#share-team-instructions-skills-and-agents)) | `AGENTS.md`, `AGENTS.local.md`, `CLAUDE.md`, harness settings such as `.claude/` and `.codex/`, `.env` files, MCP and hook config, credentials files |
+| | `.atomic/` and Atomic's local binding file `realm-share.toml`, which holds your remote, your trust choices, backups and private bucket registrations |
+
+Selecting a path does not scan its text for secrets: review contents before you approve. Sam reads `tickets/` first, because it names customers. Shared pages that link into a private folder do not resolve on a teammate's machine: ticket 1042 links to `people/maria-chen.md`, which Sam did not share. A [harness](/reference/concepts#harness) is the coding agent you run, such as Claude Code.
+
+A single shared file needs an editor that keeps the symlink; one that saves by replacing the file breaks it. `atomic realm status` shows a replaced link.
+
+
+## Publish a bucket
+
+
+1. Create an empty Git remote for the realm: no README, license or first commit. Keep it separate from your member repositories. You need push access; teammates need read access, and push access to publish their own changes.
+2. Pick the [buckets](/guides/knowledge-base) whose contents you have reviewed. Sam picks `research/`, `facts/` and `tickets/`, and leaves out `people/`. If you have none, run `atomic wiki bucket add research` and add material written for the team.
+3. Preview, then share. The first branch defaults to `main`.
+
+   ```sh
+   atomic realm share research/ facts/ tickets/ --remote git@github.com:acme-coffee-example/acme-realm.git --dry-run
+   ```
+
+   ```
+   Publication preview
+     Remote: "git@github.com:acme-coffee-example/acme-realm.git"
+     Branch: "main"
+     Managed clone: "/Users/you/.atomic/realms/acme"
+     Publish a snapshot, then retain local originals as backups and replace them with symlinks.
+     Portable members:
+       "shop-api" at "shop-api" (excluded: false)
+       "shop-web" at "shop-web" (excluded: false)
+     "facts" (directory): 10 files, 9785 bytes
+       Local symlink: "facts" -> "/Users/you/.atomic/realms/acme/facts"
+       Register bucket "facts" at "facts"
+     "research" (directory): 15 files, 16517 bytes
+       Local symlink: "research" -> "/Users/you/.atomic/realms/acme/research"
+       Register bucket "research" at "research"
+     "tickets" (directory): 6 files, 11145 bytes
+       Local symlink: "tickets" -> "/Users/you/.atomic/realms/acme/tickets"
+       Register bucket "tickets" at "tickets"
+   Review digest: sha256:fd47b0d7…
+   ```
+
+   Check the destination, the contents and the local effects. Then share for real. In a terminal, drop `--dry-run` and confirm at the prompt. To approve without a prompt, pass the digest:
+
+   ```sh
+   atomic realm share research/ facts/ tickets/ --remote git@github.com:acme-coffee-example/acme-realm.git --yes --review "$digest"
+   ```
+
+   It prints the same preview, then:
+
+   ```
+   Realm share finished.
+   ```
+
+In a terminal, omit the path to pick from a checklist. Naming a path preselects it but still asks for confirmation. Use the same paths, remote and branch for the preview and the apply. If an agent runs these commands, have it show you the preview and get your approval before applying. If the digest is refused, preview again. See the [CLI reference](/reference/realm-wiki#realm-sharing-cli) for flags and exit codes.
+
+
+## Join and review
+
+
+A teammate needs their own realm root. To start in an empty folder, create `.atomic/atomic.toml` containing `scope = "realm"`, and leave the destination paths free.
 
 ```sh
-clone="$HOME/.atomic/realms/acme"  # use the Managed checkout path from status
-git -C "$clone" status
-# Resolve sops/handbook.md in that checkout before staging.
-git -C "$clone" add -- sops/handbook.md
-git -C "$clone" merge --continue
+atomic realm join git@github.com:acme-coffee-example/acme-realm.git
+```
+
+```
+Shared realm bound to "git@github.com:acme-coffee-example/acme-realm.git" (branch "main")
+  "facts" (directory) <- "facts"
+  "research" (directory) <- "research"
+  "tickets" (directory) <- "tickets"
+No links installed. Use atomic realm link to review and approve selected paths.
+```
+
+`join` downloads and validates the shared realm and previews where paths would land. It installs no links, runs no downloaded settings and touches no member repository. At this point `atomic realm status` lists the paths as `available`, which means received but not linked:
+
+```
+Shared paths:
+  "facts" (directory) <- "facts": available
+  "research" (directory) <- "research": available
+  "tickets" (directory) <- "tickets": available
+```
+
+`link` asks you to trust the reviewed selection, then installs the symlinks:
+
+```sh
+atomic realm link research/ facts/ tickets/ --dry-run
+```
+
+```
+Link preview (requires trust in the reviewed shared definition):
+  Remote: "git@github.com:acme-coffee-example/acme-realm.git"
+  Branch: "main"
+  Selected realm-local discovery roots:
+  "facts" (directory) <- "facts"
+    Install a local symlink.
+    Shared bucket "facts" at "facts"
+  "research" (directory) <- "research"
+    Install a local symlink.
+    Shared bucket "research" at "research"
+  "tickets" (directory) <- "tickets"
+    Install a local symlink.
+    Shared bucket "tickets" at "tickets"
+  Shared write access: the managed checkout is "/Users/maria/.atomic/realms/acme".
+    If your harness blocks writes outside the local realm, add this checkout to your approved local writable directories.
+    Claude Code: permissions.additionalDirectories. Codex (workspace-write): sandbox_workspace_write.writable_roots.
+    Start a new session after saving local settings. Atomic does not change permissions.
+Review digest: sha256:8698364a…
+```
+
+After you approve (`atomic realm link research/ facts/ tickets/` and confirm, or `--yes --review "$digest"`), it prints the preview again, then:
+
+```
+Linked "facts".
+Linked "research".
+Linked "tickets".
+```
+
+`atomic realm status` now shows `linked` for each path. If you already have a private folder with the same name, Atomic reports a conflict and keeps your files. Say Sam later shares `content-ideas/`, and Maria already has a private bucket with that name. Her `status` shows:
+
+```
+  "content-ideas" (directory) <- "content-ideas": conflicting — selection "content-ideas" overlaps private bucket "content-ideas"
+```
+
+and `atomic realm link content-ideas/` stops with `atomic: selection "content-ideas" overlaps private bucket "content-ideas"`. Leave the received path unlinked until you resolve the name.
+
+
+## Add another bucket later
+
+
+Anyone with a bound realm can publish more. Sam held back `images/` in the first share. Once he has reviewed it, he shares it:
+
+```sh
+atomic realm share images/
+```
+
+This reuses the bound remote and branch, and needs a clean checkout with earlier work already published. With unpublished edits in the managed checkout it stops: `atomic: unrelated working-tree changes in "/Users/you/.atomic/realms/acme"; handle them before sharing`. To share a bucket that does not exist yet, create it first with `atomic wiki bucket add <name>` and add material to it. Maria then receives `images/`:
+
+```sh
+atomic realm sync
+atomic realm status        # images/ shows as available, not linked
+atomic realm link images/
+```
+
+```
+Shared paths:
+  "facts" (directory) <- "facts": linked
+  "images" (directory) <- "images": available
+  "research" (directory) <- "research": linked
+  "tickets" (directory) <- "tickets": linked
+```
+
+New buckets are private until shared, and a received bucket is unusable until linked. See [capture buckets](/reference/realm-wiki#capture-buckets).
+
+
+## Share team instructions, skills and agents
+
+
+Put team guidance in `.agents/realm.md`, the only shareable realm instruction file. Keep the realm root `AGENTS.md`, `AGENTS.local.md`, `CLAUDE.md` and native settings local. Atomic does not separate private text from team text, so review before publishing. Sam's file:
+
+```md
+# Acme team guidance
+
+- Look up prices, shipping and returns in `facts/`; do not quote them from memory.
+- Tickets are exports from the support desk. Do not edit them, except to add an outcome.
+```
+
+Sam then shares the file together with a `ticket-triage` skill, a `triage` command and a `reviewer` agent:
+
+```sh
+atomic realm share .agents/realm.md .agents/skills/ticket-triage/ .agents/commands/triage.md .agents/agents/reviewer.md
+```
+
+Share each skill, command or agent as its own unit; a new one needs its own selection. Teammates `sync`, then `link` the units they want. Read the preview first: invoking a skill can run tools or scripts under your existing permissions. Linking does not grant permissions, install remote hooks, connect MCP servers or overwrite your own local files.
+
+
+### Start a session
+
+
+Start a fresh session at the realm root; existing sessions and member repositories do not pick up changes. Whether linked guidance loads at startup depends on the harness:
+
+| Harness | Team guidance at startup |
+|---------|--------------------------|
+| Claude Code | Loads through a local `SessionStart` hook that Atomic installs when Claude is [enrolled](/reference/concepts#enroll) and on your `PATH`. Re-run `link` for the guidance file after enrolling later. |
+| OMP | Loads in an enrolled primary session. |
+| Codex | Loads only after you approve Atomic's native startup hook in Codex. Link approval does not do this. |
+
+A file can be linked and readable even where a harness does not activate it. `atomic realm status` tells them apart. Details and test evidence are in the [wiki page](https://github.com/damusix/atomic-claude/blob/main/docs/wiki/wiki.md).
+
+If a harness refuses to write through a link, add the managed checkout to its local settings: see [write access](/reference/realm-wiki#native-activation-and-write-access).
+
+
+## Sync changes
+
+
+Maria adds a line to `tickets/1042-checkout-timeout.md`, the ticket she reported, then publishes it. `atomic realm status` first shows the change as local:
+
+```
+Local changes:
+  "tickets/1042-checkout-timeout.md": index "", worktree "M"
+```
+
+```sh
 atomic realm sync
 ```
 
-For an authentication or network failure, fix access and retry `sync`; Git keeps your local commits. If another publisher advances the remote again during integration, rerun `sync`. Do not reset or force-push to clear unpublished work.
+```
+Committed local shared changes.
+Published changes to the shared realm remote.
+```
+
+When Sam runs `atomic realm sync`, he gets her line:
+
+```
+Received and integrated remote changes.
+```
+
+`sync` commits only shared content, exchanges commits with the remote, and receives new ones even if you have nothing to publish. It never installs links and ignores member repositories. When shared changes are unpublished, a fresh session can remind you, at most once per day. The reminder checks local state only.
+
+`atomic realm status` shows link state, drift, local changes and conflicts without touching the network. `Cached remote` is the last observation, not a live check.
+
+If `sync` reports a merge conflict, it leaves the merge open and names the files. Say Sam and Maria both rewrite the last line of ticket 1042, and Sam syncs first. Maria's `sync` then stops:
+
+```
+atomic: sync in clone "/Users/maria/.atomic/realms/acme": merge conflict; Git merge state is preserved:
+  clone path "tickets/1042-checkout-timeout.md", realm path "/Users/maria/acme/tickets/1042-checkout-timeout.md"
+Resolve the files, stage the resolved clone paths with git -C '/Users/maria/.atomic/realms/acme' add -- <paths>, then run git -C '/Users/maria/.atomic/realms/acme' commit and retry atomic realm sync: git merge: exit status 1: …
+Auto-merging tickets/1042-checkout-timeout.md
+CONFLICT (content): Merge conflict in tickets/1042-checkout-timeout.md
+Automatic merge failed; fix conflicts and then commit the result.
+```
+
+The `…` stands for Git's own hint lines. The file in the managed checkout now holds both versions between conflict markers:
+
+```
+<<<<<<< HEAD
+Maria: the Pay button stays disabled until `POST /checkout` answers.
+=======
+Sam: reproduced on the API side with a slow card gateway.
+>>>>>>> 3d22d4baffe29babb5c0e7806e20c4bc23656e4e
+```
+
+Resolve the file in the managed checkout shown by `status`, not in a member repository. Here Maria keeps both lines and removes the markers:
+
+```sh
+clone="$HOME/.atomic/realms/acme"   # the "Managed checkout" path from status
+git -C "$clone" add -- tickets/1042-checkout-timeout.md
+git -C "$clone" commit --no-edit
+atomic realm sync
+```
+
+After a network or authentication failure, fix access and rerun `sync`; your commits are kept. Do not reset or force-push.
+
 
 ## Disconnect or finish an interrupted share
 
-Run `atomic realm unlink` to remove unchanged owned links and restore retained originals. The binding, checkout, backups, and unpublished checkout edits remain; `sync` can still operate on that checkout. Run `atomic realm link` to review and reconnect selected paths. On the publisher's machine, relinking can replace an original restored by `unlink` only if it still matches the restoration receipt. If you edited the restored original or replaced a link yourself, Atomic refuses to overwrite your work.
 
-| Situation | What survives and what to do |
-|---|---|
-| Publication failed | Your selected local originals stay in place. Fix the reported problem and retry the same reviewed `share`. If there is a retained commit, `sync` may publish it, but cannot complete local linking. |
-| Publication succeeded but local linking did not | The remote snapshot and the retained originals are separate. Inspect pending paths in `status`, resolve the reported local obstruction without deleting backups, and repeat `share` with the same paths and any original remote and branch flags. Use a fresh dry run and digest for noninteractive approval. |
+`atomic realm unlink` removes unchanged links and restores your originals. The binding, checkout and unpublished edits remain. Run `link` to reconnect. If you edited a restored original or replaced a link yourself, Atomic refuses to overwrite your work.
 
-For the local wiki and indexing workflow, see the [knowledge base guide](/guides/knowledge-base).
+| Situation | What to do |
+|-----------|------------|
+| Publication failed | Your originals are untouched. Fix the reported problem and retry the same `share`. |
+| Published, but local linking did not finish | Run `status`, fix the obstruction without deleting backups, then repeat `share` with the same paths and flags. `sync` cannot finish it. For unattended approval, take a fresh `--dry-run` digest. |
+
+For more on organizing what you share, see [Build a knowledgebase](/guides/knowledge-base).

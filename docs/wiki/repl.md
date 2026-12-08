@@ -10,9 +10,12 @@ tags: [daemon, cli, state]
 
 An agent working through Bash gets one process per call, so state dies between calls and every step has to rebuild what the last one computed. `atomic repl` removes that: a named session holds an interpreter namespace, and a variable set in one call is readable in the next.
 
+Sessions are localhost and Unix-only (macOS, Linux), with no MCP surface: the CLI over Bash is the agent surface.
+
 A session is a detached `python3` or `node` child running an embedded harness script that serves its own unix socket. The Go side is a stateless spawner and client with no process of its own, so killing [`atomic`](../../atomic) never kills a session.
 
 ## How it works
+
 
 The CLI process is the thing that ends; the state is the thing that does not.
 

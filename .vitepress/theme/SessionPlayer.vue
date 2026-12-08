@@ -185,7 +185,7 @@ onBeforeUnmount(() => {
     <div class="sp-term">
         <div class="sp-bar">
             <span class="sp-dots"><i></i><i></i><i></i></span>
-            <span class="sp-title">~/atomic-claude</span>
+            <span class="sp-title">~/acme/shop-api</span>
         </div>
 
         <div ref="body" class="sp-body"></div>

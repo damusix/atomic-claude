@@ -1,253 +1,265 @@
-# .atomic/atomic.toml
+# Project settings (atomic.toml)
 
-The repo-scoped config file, at `<state-root>/atomic.toml`. The state root is `.atomic` by default, so the file is `.atomic/atomic.toml`; with a custom root, read that root wherever this page says `.atomic`. The [resolution order](/reference/concepts#state-root-resolution-order) decides the root. It is committed, so it applies to everyone working in the repository, and it holds settings that belong to the project rather than to you.
 
-There are two config files and they do not overlap:
+`atomic.toml` is one small settings file, committed in the repository at `.atomic/atomic.toml`, that tells Atomic how to treat this project: which folders to leave out of the code graph and the wiki scan, how long a [repl](/reference/repl) session may sit idle, which steering files to write, and so on. Because it is committed, everyone who clones the repository gets the same settings. Every key is optional, and a missing file is fine.
 
-```mermaid
-flowchart LR
-    A["~/.atomic/config.toml<br/>per user, never committed"] --> C["atomic"]
-    B[".atomic/atomic.toml<br/>per repo, committed"] --> C
-    C --> D["output depth, update behavior,<br/>state dir, agent overrides"]
-    C --> E["repo identity, code-index<br/>exclusions, repl timeout,<br/>realm member paths"]
-```
-
-Your personal preferences live in `~/.atomic/config.toml` and never reach the repository. Facts about the project live here. A teammate cloning the repo should get the same code-index exclusions you have; they should not inherit your update settings.
-
-`atomic repo init` creates the file with a `scope` marker at a repo root; `atomic wiki scan` and `atomic wiki init --scope realm` do the same at a realm root. Everything else you add by hand.
-
-## Keys
-
-| Key | Type | Default | What it does |
-|-----|------|---------|--------------|
-| `scope` | string | none | Declares this directory as `"repo"` or `"realm"` |
-| `[code] ignore` | string array | empty | Glob patterns excluded from the code-intel index |
-| `[scan] ignore` | string array | empty | Glob patterns dropped from the wiki scan entirely |
-| `[scan] generated` | string array | empty | Globs kept in the tree but skipped for domain content |
-| `[comments] max_lines` | integer | `2` | Longest comment `atomic code comments` accepts before it flags the entry |
-| `[repl] idle_timeout` | string | `1h` | How long an idle `atomic repl` session survives |
-| `[realm] repos` | string array | unset | Realm root only. Paths and globs where `atomic wiki scan` and `atomic wiki stale` look for member repos |
-| `[steering] claude` | string | `loader` | Shape of the steering files Atomic writes for Claude: `loader`, `agents-md`, or `claude-md` |
-
-A complete repo-scope example:
+Here is a complete example, annotated, for `shop-api`, the example Python repo of the fictional Acme Coffee shop. `atomic repo init` writes only the first line; you add the rest by hand:
 
 ```toml
+# What this folder is: a single repository (the other value is "realm")
 scope = "repo"
 
+# Keep these out of the code graph, the searchable index of your code's symbols
 [code]
-ignore = ["vendor/**", "*.generated.ts", "dist/**"]
+ignore = ["data/**", "*.csv"]
 
+# Wiki scan: leave data/ out entirely; keep lockfiles but do not write wiki pages from them
 [scan]
-ignore = ["fixtures/large-dataset.json", "third_party/**"]
-generated = ["*.pb.go", "generated/**"]
+ignore = ["data/**"]
+generated = ["*.lock"]
 
+# The longest run of full-line comments `atomic code comments` accepts
 [comments]
-max_lines = 2
+max_lines = 3
 
+# End idle repl sessions after 30 minutes instead of 1 hour
 [repl]
 idle_timeout = "30m"
+
+# Which steering files Atomic writes for Claude
+[steering]
+claude = "loader"
 ```
 
-## scope
+Run in `shop-api` with `atomic code index`, `atomic code status` and `atomic doctor`, this file's two `[code] ignore` patterns were loaded:
 
-`scope` states what a directory is, so nothing has to guess. Without it, a repo root is inferred from `git rev-parse --show-toplevel` and a realm root is found by looking up your personal `<wikis>` registry, which means the same directory can resolve differently for two people.
+```
+$ atomic code status
+...
+ignore patterns: 2 (/Users/you/acme/shop-api/.atomic/atomic.toml)
 
-`atomic where` reports which one answered.
+$ atomic doctor
+[13] PASS  repo-config                .atomic/atomic.toml ok (scope=repo, 2 ignore pattern(s))
+```
 
-| Value | Means |
-|-------|-------|
-| `"repo"` | A single project. Written by `atomic repo init`. |
-| `"realm"` | A workspace containing member repos and capture folders, with an optional root `index.md`. Written by `atomic wiki scan` and `atomic wiki init --scope realm`. |
+Check number 13 is the one that reads this file. A typo in a key does not break anything; it is reported and skipped:
 
-Discovery walks upward from the current directory to the filesystem root, taking the first marker of the kind it wants. It crosses `.git` boundaries deliberately, because a realm root sits above the repos it contains.
+```
+[13] WARN  repo-config                config: unknown key "repl.idle_timout" (ignored); config: comments.max_lines 0 must be at least 1, using default 2
+```
 
-A marker naming the other kind is skipped, not treated as an error. `atomic doctor` warns when `scope = "repo"` contradicts a realm registered at the same path.
+`atomic repo init` creates the file with `scope = "repo"`. `atomic wiki scan` does the same for a [realm](/reference/concepts#realm), a folder that groups several repositories. If a custom [state root](/reference/concepts#state-root) is in use, read it wherever this page says `.atomic`.
 
-## [code] ignore
 
-Patterns here keep files out of the code-intel index. Use it for vendored trees, generated output, and build artifacts, which add nodes and edges without telling you anything about the code you write.
+## Project file or personal file
 
-Matching rules, which are not gitignore rules:
 
-| Pattern | Matches |
-|---------|---------|
-| `vendor/**` | contains a slash, so it matches the full repo-relative path |
-| `*.generated.ts` | no slash, so it matches the basename at any depth |
-| `./dist/**` | leading `./` is stripped, then treated as a path pattern |
-| `build/` | trailing slash only, matches nothing — write `build/**` |
+| File | Holds | Committed |
+|------|-------|-----------|
+| `.atomic/atomic.toml` | Facts about the project: ignore lists, realm members, steering shape | Yes |
+| `~/.atomic/config.toml` | Your preferences: update behavior, agent models, state directory | No |
 
-There is no negation syntax. An invalid pattern is dropped with a warning rather than failing the run.
-
-Newly ignored files are removed from the index on the next `atomic code index` or `atomic code sync`, through the same pruning that handles deleted files.
-
-**If your repo gitignores `.atomic/` wholesale**, add a negation so this file is actually committed:
+Manage the personal file with `atomic config get|set|unset|list|path`. If your repo gitignores `.atomic/` wholesale, keep this file committed:
 
 ```gitignore
 .atomic/*
 !.atomic/atomic.toml
 ```
 
-Uncommitted, it only configures your own machine, which defeats the point of a repo-scoped file.
+
+## Keys
+
+
+| Key | Default | What it does |
+|-----|---------|--------------|
+| `scope` | none | `"repo"` or `"realm"`: says what this directory is |
+| `[code] ignore` | `[]` | Globs kept out of the [code graph](/reference/concepts#code-graph) |
+| `[scan] ignore` | `[]` | Globs removed from the wiki scan |
+| `[scan] generated` | `[]` | Globs kept in the scan but skipped for wiki content |
+| `[comments] max_lines` | `2` | Longest comment `atomic code comments` accepts |
+| `[repl] idle_timeout` | `1h` | How long an idle `atomic repl` session lives |
+| `[steering] claude` | `loader` | Which steering files Atomic writes for Claude |
+| `[realm] repos` | whole realm | Where a realm looks for member repos |
+| `[serve] schema` | auto-detect | Force the Schema view in `atomic serve` on or off |
+
+
+## scope
+
+
+`scope = "repo"` or `"realm"` states what the directory is, so Atomic does not have to guess. `atomic repo init` and `atomic wiki scan` write it. `atomic where` shows what Atomic resolved, and `atomic doctor` warns when `scope = "repo"` contradicts a realm registered at the same path.
+
+
+## [code] ignore
+
+
+Keeps vendored trees, generated output, and build artifacts out of the code graph.
+
+```toml
+[code]
+ignore = ["data/**", "*.csv"]
+```
+
+| Pattern | Matches |
+|---------|---------|
+| `data/**` | A pattern with a slash matches the full repo-relative path |
+| `*.csv` | A pattern without a slash matches the file name at any depth |
+| `data/` | Nothing. Write `data/**` |
+
+These are not gitignore rules: there is no negation, and an invalid pattern is dropped with a warning. Newly ignored files leave the graph on the next `atomic code index` or `atomic code sync`.
+
 
 ## [scan] ignore and [scan] generated
 
-These control what the repo wiki's deterministic scan sees. They are two lists because there are two different things you might want:
+
+These control what the [repo wiki](/reference/concepts#repo-wiki) scan sees. Anything already gitignored is excluded before they run, so use them for committed paths.
 
 | Key | Effect | Use for |
 |-----|--------|---------|
-| `ignore` | the path never appears in the tree at all | vendored dependencies, checked-in fixtures, large data files |
-| `generated` | the path stays in the tree, marked, and the inferrer skips it for domain content | build output, protobuf output, lockfiles |
-
-The scan already starts from tracked files plus untracked files not covered by `.gitignore`, so anything gitignored is excluded before these run. Reach for `[scan]` when a *committed* path should be dropped or flagged.
+| `ignore` | The path never appears in the scan | Vendored code, fixtures, large data files such as `data/stock.csv` |
+| `generated` | The path stays, marked, and is skipped for wiki content | Protobuf output, lockfiles, build output |
 
 ```toml
 [scan]
-ignore = ["fixtures/large-dataset.json", "third_party/**"]
-generated = ["*.pb.go", "generated/**"]
+ignore = ["data/stock.csv"]
+generated = ["*.lock"]
 ```
 
-Matching follows the same rules as `[code] ignore` above: a pattern with a slash matches the full repo-relative path, one without matches the basename at any depth, and `**` crosses directories.
+Patterns match the same way as `[code] ignore`. These keys replace the old repo-root `.signalsignore` file: `atomic update` converts it and deletes it, and `atomic migrate --repo <path>` does the same on demand.
 
-**Migrating from `.signalsignore`.** These keys replace the repo-root `.signalsignore` file, whose bare lines are now `ignore` and whose `+`-prefixed lines are now `generated`. `atomic update` converts an existing file and deletes it; `atomic migrate --repo <path>` does the same on demand. Until that runs, a repo with no `[scan]` table still reads `.signalsignore`, so nothing breaks in the meantime. If both exist, `[scan]` wins as a whole table — a config declaring only `ignore` also suppresses the old file's `+` lines, so the effective rules never depend on a file you forgot was there.
 
 ## [comments] max_lines
 
-Bounds how many consecutive full-line comment lines `atomic code comments` accepts in one diff entry before flagging it. Default 2 when the key is absent. A value under 1 warns and resolves to 2, the same lenient contract as the other keys.
 
-See [code intelligence](/reference/code-intel) for the verb that reads this key.
+The longest run of full-line comments `atomic code comments` accepts before flagging it. A value under `1` warns and uses `2`. See [code intelligence](/reference/code-intel).
+
+```toml
+[comments]
+max_lines = 3
+```
+
 
 ## [repl] idle_timeout
 
-How long a named `atomic repl` interpreter session stays alive with no activity. Accepts a Go duration string: `30m`, `2h`, `90s`.
 
-Resolution order is repo, then user, then the `1h` built-in default. Set it here when the project's sessions are expensive to start; set it in `~/.atomic/config.toml` when it is your own preference.
+How long `atomic repl` keeps an idle session alive. It takes a duration such as `90s`, `30m`, or `2h`. The repo value wins over `~/.atomic/config.toml`, which wins over the `1h` default.
+
+```toml
+[repl]
+idle_timeout = "30m"
+```
+
 
 ## [steering] claude
 
-Picks the files Claude reads for a repository or realm. It applies to every steering pair Atomic writes: the repository or realm root, and `docs/wiki/` or the realm's `wiki/`. Your global `~/.claude/CLAUDE.md` is the same in every mode.
 
-| Value | Writes | Claude reads it when |
-|-------|--------|----------------------|
-| `loader` (default) | `AGENTS.md` with the guidance, plus a thin `CLAUDE.md` containing `@AGENTS.md` | every Claude version |
-| `agents-md` | `AGENTS.md` only | Claude Code is 2.1.277 or newer and no `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` exists |
-| `claude-md` | `CLAUDE.md` only, guidance inline in the managed block; no `AGENTS.md` | every Claude version, but OMP and Codex read no guidance |
+Picks the steering files Claude reads in this repository or realm.
+
+| Value | Writes | Notes |
+|-------|--------|-------|
+| `loader` (default) | `AGENTS.md` with the guidance, plus a thin `CLAUDE.md` containing `@AGENTS.md` | Works on every Claude version |
+| `agents-md` | `AGENTS.md` only | Needs Claude Code 2.1.277 or newer, and no `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` beside it |
+| `claude-md` | `CLAUDE.md` only, with the guidance inline | OMP and Codex then read no guidance |
 
 ```toml
 [steering]
 claude = "agents-md"
 ```
 
-Resolution order is this file, then `[steering] claude` in `~/.atomic/config.toml` (set with `atomic config set steering.claude <mode>`), then `loader`. An unknown value is an error, not a fallback.
+This repo's value wins over `[steering] claude` in `~/.atomic/config.toml` (set it with `atomic config set steering.claude <mode>`), which wins over `loader`. An unknown value is an error.
 
-Change the value and run `atomic repo init` or `atomic update` from the repository or realm. It converts the pairs at the working directory only. It moves Atomic's guidance block and `@AGENTS.md` loader, keeps your text in either file, and deletes `AGENTS.md` or `CLAUDE.md` only when Atomic owns the whole file.
+After changing it, run `atomic repo init` or `atomic update` in the repository or realm. Your own text in either file is kept. A file holding your text stays in `loader` shape under `claude-md`, and `atomic doctor` warns about it. Doctor also warns when `agents-md` meets a sibling `CLAUDE.md`, an older Claude Code, or `claude-md` while OMP or Codex is [enrolled](/reference/concepts#enroll).
 
-Under `claude-md`, a pair whose `AGENTS.md` holds your text stays in loader shape, because Atomic never copies user text between files. That includes every realm root, whose capture-surfaces section is user text. `atomic doctor` warns about each such pair.
-
-`atomic doctor` (the `steering` check) warns when:
-
-- `agents-md` has a sibling `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md`, which makes Claude skip `AGENTS.md`;
-- `agents-md` and `claude --version` reports a version older than 2.1.277. A missing `claude` binary or an unreadable version prints one info line instead;
-- `claude-md` while OMP or Codex is enrolled, because they read `AGENTS.md`.
 
 ## [realm] repos
 
-Limits where a realm looks for its member repos. Without it, `atomic wiki scan` and `atomic wiki stale` walk the whole realm root. Every git repo the walk reaches becomes a member, including one inside a capture bucket or a notes folder. Set it in the realm root's `.atomic/atomic.toml` to name the folders that hold the repos you want:
+
+By default a [realm](/reference/concepts#realm) scan walks the whole realm root and treats every git repo it finds as a member. Set `[realm] repos` in the realm root's `.atomic/atomic.toml` to name the folders that hold your repos. In the Acme Coffee example, the realm is `~/acme` and its members are `shop-api` and `shop-web`. Say Sam moves both under `~/acme/repos/`, so the realm root keeps only notes folders next to it:
+
+```
+acme/
+├── .atomic/atomic.toml
+├── repos/
+│   ├── shop-api/
+│   └── shop-web/
+├── facts/
+├── research/
+└── tickets/
+```
+
+Then the realm's `.atomic/atomic.toml` names that folder:
 
 ```toml
 scope = "realm"
 
 [realm]
-repos = ["agency", "experiments", "{companya,companyb}"]
+repos = ["repos"]
 ```
 
-Each entry is a path relative to the realm root. The scan walks every directory an entry matches the same way it walks the whole root. It records the first directory holding a `.git` entry as a member and does not descend into it. It skips the realm's `wiki/`, `node_modules`, `dist`, `build`, `target`, `vendor`, `tmp`, `.worktrees`, and `.git`. An entry that is itself a repo makes that repo the member.
-
-| Setting | Result |
-|---------|--------|
-| Key absent, or no `.atomic/atomic.toml` | Walk the whole realm root |
-| `repos = []` | Walk the whole realm root, with a warning |
-| An entry matching `.`, alone or beside others | Walk the whole realm root |
-| One or more entries | Walk only the matched directories; a repo outside them is not a member |
-| Every entry unusable | No members. Each bad entry warns; an entry dropped silently (below) gives no warning |
-
-Matching uses [doublestar](https://github.com/bmatcuk/doublestar) globs over the realm root:
-
-| Pattern | Matches |
-|---------|---------|
-| `agency` | the `agency` folder |
-| `{companya,companyb}` | both folders; warns only when no alternative matches |
-| `clients/*` | every direct child of `clients`, files included |
-| `clients/*/` | directories only; the trailing `/` does it |
-| `teams/*/services` | the `services` folder of each team |
-| `**/services` | every `services` folder at any depth. Expanding `**` reads every folder under the pattern's fixed prefix (here, the whole realm) on each `scan` and `stale`, and every 30s under `atomic serve`, member repos' `.git` and `node_modules` included, so prefer a fixed-depth `*` |
-
-A directory matched by two entries is walked once. One nested inside another match is dropped, and the outer walk covers it only up to the first repo, so when `solo` is a repo, `["solo", "solo/inner"]` records `solo` alone. A match that no other match contains is a root even inside a member repo: `["solo/pkg"]` on its own walks `solo/pkg` and records the repos below it. A match that is the realm's `wiki/`, sits under it, or is or sits under a skipped folder is dropped without a warning. A wildcard never descends into a symbolic link; a link named before the first wildcard is followed, and every hit through it warns and is skipped.
-
-### Warnings
-
-A bad entry never fails the run. `atomic wiki scan` and `atomic wiki stale` print warnings on stderr, skip the bad entry or match, and continue with the rest. A glob that matches both directories and files still walks its directories. `stale`'s `DRIFT` lines and exit code are unaffected. Each entry warning names the entry, the realm root, and the file to edit:
+`atomic wiki scan` then finds both members under `repos/`:
 
 ```
-atomic wiki scan: warning: [realm] repos entry "missing" matches nothing (realm root /work/acme); fix or remove it in /work/acme/.atomic/atomic.toml
+$ atomic wiki scan
+2 repos · 1 indexed · 1 pending
+
+indexed repos/shop-api → /Users/you/acme/repos/shop-api/docs/wiki/index.md
+pending repos/shop-web
+
+NEXT STEPS
+  Optional: run /refresh-wiki from inside the member repo repos/shop-web
 ```
 
-| Condition | Warning says |
-|-----------|--------------|
-| Entry matches nothing | `matches nothing` |
-| Entry, or a glob match, is a file | `matches <path>, which is not a directory`; for a glob, also `end the pattern with "/" to match directories only` |
-| Entry, or a glob match, is a symbolic link | `matches <path>, which is a symbolic link; declare the real path inside the realm root` |
-| Entry passes through a symbolic link | `matches <path>, which passes through the symbolic link <link>; declare the real path inside the realm root` |
-| Absolute path, or one that leaves the root (`..`, `../x`) | `must stay inside the realm root` |
-| Invalid glob (`[`) | `is not a valid pattern` |
-| Empty entry (`""`) | `is empty` |
-| Match that cannot be read | `matches <path>, which could not be read: <error>` |
-| `repos = []` | `[realm] repos is empty; scanning all of <root>` |
-| Misspelled key under `[realm]` (`repo = ...`) | `config: unknown key "realm.repo" (ignored)` |
-| Malformed or unreadable `.atomic/atomic.toml`, or any value of the wrong type | the read, parse, or decode error, then `ignoring [realm] repos and scanning all of <root>` |
+Each entry is a path relative to the realm root, and it accepts globs.
 
-A glob that hits several files, links, or unreadable paths gives one warning per kind for the entry, with the count and the first match:
+| Entry | Matches |
+|-------|---------|
+| `repos` | The `repos` folder |
+| `repos/{shop-api,shop-web}` | Both folders |
+| `repos/*/` | Each directory directly under `repos` |
+| `repos/shop-*` | Each folder under `repos` whose name starts with `shop-` |
 
-| Kind | Warning says |
-|------|--------------|
-| Files | `matches N files, not directories (first: <path>)` |
-| Symbolic links | `matches N paths through symbolic links (first: <path>)`, or `(first: <path>, through <link>)` when the first hit sits under a link |
-| Unreadable paths | `matches N paths that could not be read (first: <path>: <error>)` |
+Avoid `**`: it reads every folder under its fixed prefix on each scan. A fixed-depth `*` is cheaper.
 
-Narrowing `repos` drops members from the next scan; see [membership drift](/reference/realm-wiki#membership-drift).
+Only the matched folders are walked, and a repo outside them is not a member. An entry of `.` walks the whole realm root. An empty list also walks the whole realm root, with a warning. A bad entry (it matches nothing, is a file, is absolute or leaves the realm root, or goes through a symbolic link) never stops the scan. `atomic wiki scan` and `atomic wiki stale` print a warning on stderr that names the entry and the file to fix, then continue with the rest. With `repos = ["repos", "missing"]`:
+
+```
+atomic wiki scan: warning: [realm] repos entry "missing" matches nothing (realm root /Users/you/acme); fix or remove it in /Users/you/acme/.atomic/atomic.toml
+```
+
+Narrowing `repos` drops members on the next scan; see [membership drift](/reference/realm-wiki#membership-drift).
+
+
+## [serve] schema
+
+
+`atomic serve` shows a Schema view only when the code index holds SQL objects. Set `schema` to force it on or off; leave it unset to auto-detect.
+
+```toml
+[serve]
+schema = false
+```
+
 
 ## Agent overrides
 
-Per-agent model and effort are yours, not the project's, so they live in `~/.atomic/config.toml` and never in this file. Each harness has its own table, written by `atomic config agents --harness <kind>`:
+
+Per-agent model and effort are personal, so they live in `~/.atomic/config.toml`, never in this file. Write them with `atomic config agents --harness <claude|omp|codex>`:
 
 ```toml
 [claude.agents.atomic-implementer]
 model = "claude-opus-4-8"
 effort = "high"
-
-[omp.agents.atomic-reviewer]
-model = "@slow"
-effort = "high"
-
-[codex.agents.atomic-investigator]
-model = "gpt-5.2-codex"
-effort = "low"
 ```
 
-Each entry is a table with `model`, `effort`, or both; a scalar entry is a parse error. The [agents reference](/reference/agents#model-and-effort) lists each harness's native keys and effort levels.
+The [agents reference](/reference/agents#model-and-effort) lists the model and effort values each harness accepts.
 
-## State paths
 
-This file does not choose the state root it lives in; the [resolution order](/reference/concepts#state-root-resolution-order) does, and `atomic state adopt` changes it. `atomic state migrate` moves Atomic's state out of legacy `.claude` (into `.atomic` by default), this file included, and `atomic repo init` and `atomic update` run it once on their own. Session reports and archives live outside the repository, under `~/.atomic/<project-key>/`. Worktrees go in `.claude/worktrees/` under Claude Code and in `.atomic/worktrees/` under other harnesses. Run `atomic where --json` to read `state_root`, `worktrees`, and those paths; see [conventions](/reference/conventions) for the layout.
+## Where the file lives
 
-## How the file is read
 
-Loading is lenient by design, because a config problem should never stop you working:
+The [state root](/reference/concepts#state-root) decides the file's location; this file cannot change it. `atomic where --json` prints the resolved `state_root`. See [where Atomic keeps things](/reference/conventions) for the full layout.
 
-| Condition | Result |
-|-----------|--------|
-| File absent | Empty config, no error |
-| Unknown key | Warning; the rest of the file still loads |
-| Invalid glob | Pattern dropped with a warning |
-| Malformed TOML | Error, and the caller degrades rather than failing |
 
-`atomic doctor` category 13 reports on this file. An absent file passes, since the file is opt-in. Parse errors, unknown keys, invalid globs, and an invalid `scope` value all warn. It never fails, so a bad config file cannot block the rest of the check suite.
+## When the file has a mistake
+
+
+A config problem never blocks your work. An unknown key warns and the rest of the file loads. An invalid glob is dropped with a warning. Malformed TOML is reported and Atomic carries on without the file. `atomic doctor` checks the file (category 13) and only ever warns.

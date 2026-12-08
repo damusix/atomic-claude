@@ -1,0 +1,12 @@
+[project]
+name = "shop-api"
+version = "0.1.0"
+description = "Acme Coffee backend: carts, orders, payments and refunds"
+requires-python = ">=3.10"
+dependencies = ["flask>=3.0"]
+
+[project.scripts]
+shop = "shop.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

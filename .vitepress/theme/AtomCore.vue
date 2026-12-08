@@ -24,7 +24,7 @@ onBeforeUnmount(() => {
         class="atom"
         viewBox="0 0 480 480"
         role="img"
-        aria-label="An animated atom: electrons orbit a glowing nucleus on a slowly rotating sphere of lines, firing the names of languages Atomic Claude indexes."
+        aria-label="An animated atom: electrons orbit a glowing nucleus on a slowly rotating sphere of lines, firing the names of languages Atomic indexes."
     >
         <defs>
             <radialGradient id="atom-core-glow" cx="50%" cy="50%" r="50%">
