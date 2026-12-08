@@ -134,7 +134,7 @@ The Claude-only artifact-bundle path: install / update / list / diff / uninstall
 ### `atomic install`
 
 
-Converges Atomic into explicitly selected harness instances and enrolls them. It never discovers-then-installs: a harness must be named with `--harness`, or `--all` must be passed.
+Converges Atomic into selected harness instances and enrolls them. A bare install discovers installed harnesses; `--harness` selects one kind and `--all` selects discovered instances.
 
 
 ```
@@ -144,7 +144,7 @@ atomic install [--harness claude|omp|codex] [--instance <root> | --all] [--repla
 
 `--replace` and `--leave-unowned` are the batched decision for unowned older-version artifacts the selected generation cannot prove; they are mutually exclusive. `--dry-run` reports the plan and writes nothing. `--yes` approves the printed plan without prompting. A blocked target reports its blockers and exits non-zero.
 
-A harness whose native root the adapter will not guess at is reported unsupported rather than defaulted: Codex's only CP0-observed root is the `CODEX_HOME` variable, so an unset variable contributes no discovered instance to a broad walk and is an explicit refusal when Codex is named.
+Codex resolves its native root from `CODEX_HOME` when set, otherwise `~/.codex`. An absent root is not an installed target during automatic discovery, but explicit Codex selection can target it.
 
 
 ### `atomic harness`
@@ -766,6 +766,12 @@ Built across 11 iterations of `/subagent-implementation`. Commits chronologicall
 
 
 ## Change log
+
+### 2026-12-07 — Codex default home
+
+**What changed:** Codex resolves an unset `CODEX_HOME` to `~/.codex`. Automatic installation selects the root only when it exists; explicit selection can target a missing root.
+
+**Why:** Codex's default home is a supported target. This supersedes the earlier unset-variable refusal.
 
 
 ### 2026-11-12 — Correction: scan.md format

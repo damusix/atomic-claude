@@ -18,6 +18,8 @@ func TestBindingPersistsLocalStateAtResolvedRoot(t *testing.T) {
 	for _, stateDir := range []string{".claude/state", "absolute override"} {
 		t.Run(stateDir, func(t *testing.T) {
 			home, realm, base := bindingFixture(t)
+			t.Setenv("CODEX_HOME", "")
+			t.Chdir(home)
 			prepareBindingFixture(t, base)
 			writeRealmshareFile(t, config.TOMLPath(home), "[state]\ndir = '.claude/state'\n")
 			t.Setenv(config.StateDirEnvVar, "")

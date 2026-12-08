@@ -117,7 +117,7 @@ func codexRoots(report install.StatusReport) []string {
 		roots = append(roots, root)
 	}
 	for _, row := range report.Instances {
-		if row.Instance.Kind == harness.KindCodex {
+		if row.Instance.Kind == harness.KindCodex && row.Instance.Exists {
 			add(row.Instance.NativeRoot)
 		}
 	}

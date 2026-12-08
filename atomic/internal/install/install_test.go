@@ -260,8 +260,6 @@ func TestConvergeInstallEnrollsTarget(t *testing.T) {
 	}
 }
 
-// TestResolveCodexUsesConfiguredHome proves an unset CODEX_HOME is an explicit
-// refusal rather than a guessed default directory.
 func TestResolveCodexUsesConfiguredHome(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, "codex-home")
@@ -280,8 +278,12 @@ func TestResolveCodexUsesConfiguredHome(t *testing.T) {
 	}
 
 	t.Setenv("CODEX_HOME", "")
-	if _, err := steps.Resolve(Selection{Kind: harness.KindCodex}); !errors.Is(err, harness.ErrUnsupported) {
-		t.Errorf("resolve error = %v, want the adapter's ErrUnsupported refusal", err)
+	instances, err = steps.Resolve(Selection{Kind: harness.KindCodex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(instances) != 1 || instances[0].NativeRoot != filepath.Join(home, ".codex") || instances[0].Exists {
+		t.Errorf("instances = %+v, want the missing default Codex root under %s", instances, home)
 	}
 }
 
@@ -1411,7 +1413,7 @@ func TestStatusSurfacesProjectionFailure(t *testing.T) {
 		t.Fatalf("converge: %v", err)
 	}
 
-	adapter.projectErr = errors.New("CODEX_HOME is unset")
+	adapter.projectErr = errors.New("cannot read native steering file")
 	report, err := steps.Status(Selection{})
 	if err != nil {
 		t.Fatalf("status: %v", err)
@@ -1419,7 +1421,7 @@ func TestStatusSurfacesProjectionFailure(t *testing.T) {
 	if len(report.Targets) != 1 {
 		t.Fatalf("targets = %+v, want the one enrolled target", report.Targets)
 	}
-	if blockers := strings.Join(report.Targets[0].Blockers, "; "); !strings.Contains(blockers, "CODEX_HOME is unset") {
+	if blockers := strings.Join(report.Targets[0].Blockers, "; "); !strings.Contains(blockers, adapter.projectErr.Error()) {
 		t.Errorf("target blockers = %q, want the projection failure", blockers)
 	}
 }
@@ -1488,7 +1490,7 @@ func TestStatusMovesTargetOffConvergedOnPlanBlockers(t *testing.T) {
 	}
 
 	adapter.blockers = nil
-	adapter.projectErr = errors.New("CODEX_HOME is unset")
+	adapter.projectErr = errors.New("cannot read native steering file")
 	report, err = steps.Status(Selection{})
 	if err != nil {
 		t.Fatalf("status: %v", err)

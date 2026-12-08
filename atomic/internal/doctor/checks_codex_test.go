@@ -64,6 +64,20 @@ func TestReadCodexSurfacesReportsUndeliveredKindsWithFixes(t *testing.T) {
 	}
 }
 
+func TestCheckCodexSkipsMissingUnenrolledHome(t *testing.T) {
+	home := t.TempDir()
+	withStatusSteps(t, func(h string) install.Steps {
+		root := filepath.Join(h, ".codex")
+		return stepsWith(h, fakeAdapter{kind: harness.KindCodex, instances: []harness.Instance{
+			{Kind: harness.KindCodex, ID: root, NativeRoot: root, Home: h, Exists: false},
+		}})
+	})
+	got := checkCodex(Opts{Home: home})
+	if got.Severity != PASS || got.Detail != "no Codex home discovered or enrolled" {
+		t.Errorf("missing Codex home reported as discovered: %+v", got)
+	}
+}
+
 func TestCheckCodexReportsSessionHookTrust(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, "codex-home")

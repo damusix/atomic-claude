@@ -874,24 +874,31 @@ func TestLifecycleCLICodexRegistersThePlugin(t *testing.T) {
 	}
 }
 
-// TestLifecycleCLICodexRequiresHome proves an unset CODEX_HOME is an explicit
-// refusal naming the variable, never a guessed default root.
-func TestLifecycleCLICodexRequiresHome(t *testing.T) {
+func TestLifecycleCLICodexDefaultHome(t *testing.T) {
 	home := t.TempDir()
-	out, code := runAtomicCLIEnv(t, home, []string{"CODEX_HOME="}, "harness", "list", "--json")
-	if code != 0 {
-		t.Fatalf("list exited %d:\n%s", code, out)
+	root := filepath.Join(home, ".codex")
+	out, code := runAtomicCLI(t, home, "harness", "list")
+	if code != 0 || !strings.Contains(out, "codex\t"+root+"\tdiscovered\n") {
+		t.Fatalf("list exited %d, want the unenrolled default Codex root:\n%s", code, out)
 	}
-	if strings.Contains(out, "\"codex\"") {
-		t.Errorf("list reported a codex instance with CODEX_HOME unset:\n%s", out)
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("list created the default Codex root (stat err = %v)", err)
 	}
 
-	out, code = runAtomicCLIEnv(t, home, []string{"CODEX_HOME="}, "harness", "enroll", "codex")
-	if code == 0 {
-		t.Fatalf("enroll accepted an unset CODEX_HOME:\n%s", out)
+	out, diag, code := runAtomicCLIFull(t, home, nil, "harness", "enroll", "codex", "--yes")
+	if code != 0 {
+		t.Fatalf("enroll exited %d:\n%s\n%s", code, out, diag)
 	}
-	// The refusal text itself — CODEX_HOME named, wrapped in ErrUnsupported — is
-	// pinned by the adapter's own discovery test; here the dispatch is the claim.
+	ledger, err := installstate.LoadLedger(config.LedgerPath(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ledger.FindTarget("codex", root); !ok {
+		t.Errorf("enroll did not record the default Codex root: %+v", ledger.Targets)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "AGENTS.md")); err != nil || !strings.Contains(string(data), "<atomic>") {
+		t.Errorf("enroll did not install steering under %s (read err = %v)", root, err)
+	}
 }
 
 // seedAppliedClaudeJournal writes an applied-but-unrecorded block publication and

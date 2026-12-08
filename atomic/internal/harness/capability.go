@@ -338,8 +338,9 @@ func CodexCapabilities() CapabilityMatrix {
 		Version:  "0.147.0",
 		Observed: cp0Date,
 		Root: RootSpec{
-			Env:      "CODEX_HOME",
-			Evidence: "codex.registration; replay target codex-registration",
+			Env:        "CODEX_HOME",
+			DefaultDir: ".codex",
+			Evidence:   "codex.registration; runtimeproof TestCodexDefaultHomeNativeConfig",
 		},
 		rows: map[Role]Capability{
 			RoleRealmSkill: {

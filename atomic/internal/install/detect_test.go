@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/damusix/atomic-claude/atomic/internal/harness"
 	"github.com/damusix/atomic-claude/atomic/internal/harness/claude"
 	"github.com/damusix/atomic-claude/atomic/internal/harness/codex"
 	"github.com/damusix/atomic-claude/atomic/internal/harness/omp"
@@ -42,14 +41,8 @@ func detectSteps(t *testing.T, home, ompProfile, codexRoot string) Steps {
 		}
 		return filepath.Join(h, ".omp", "profiles", profile), nil
 	}
-	x := codex.New()
-	x.ResolveHome = func(string) (string, error) {
-		if codexRoot == "" {
-			return "", harness.ErrUnsupported
-		}
-		return codexRoot, nil
-	}
-	return testSteps(t, home, c, o, x)
+	t.Setenv(codex.HomeEnv, codexRoot)
+	return testSteps(t, home, c, o, codex.New())
 }
 
 func mkdirs(t *testing.T, dirs ...string) {
@@ -87,9 +80,9 @@ func TestDetectSelectsEveryInstalledNativeRoot(t *testing.T) {
 		{"none installs Claude", nil, "", []string{"claude:.claude"}},
 		{"only Claude", []string{".claude"}, "", []string{"claude:.claude"}},
 		{"only OMP", []string{".omp/agent"}, "", []string{"omp:.omp/agent"}},
-		{"only Codex", []string{"cx"}, "cx", []string{"codex:cx"}},
-		{"unset CODEX_HOME never finds Codex", []string{".codex"}, "", []string{"claude:.claude"}},
-		{"set CODEX_HOME naming a missing directory is not found", nil, "cx", []string{"claude:.claude"}},
+		{"configured Codex overrides the default", []string{".codex", "cx"}, "cx", []string{"codex:cx"}},
+		{"default Codex", []string{".codex"}, "", []string{"codex:.codex"}},
+		{"missing override hides the default", []string{".codex"}, "cx", []string{"claude:.claude"}},
 		{"all three", []string{".claude", ".omp/agent", "cx"}, "cx",
 			[]string{"claude:.claude", "omp:.omp/agent", "codex:cx"}},
 	}

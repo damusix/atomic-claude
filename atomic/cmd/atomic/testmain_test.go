@@ -21,7 +21,7 @@ func TestMain(m *testing.M) {
 	}
 	// The CLI helper child re-runs TestMain with the roots a test injected.
 	if os.Getenv("ATOMIC_TEST_CLI_ARGS") == "" {
-		for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "OMP_PROFILE", config.StateDirEnvVar} {
+		for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_BIN", "OMP_PROFILE", config.StateDirEnvVar} {
 			os.Unsetenv(name)
 		}
 		for _, name := range harness.MarkerVars {
