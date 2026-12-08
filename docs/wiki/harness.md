@@ -33,7 +33,7 @@ flowchart TD
     V --> C["Transaction.Complete<br/>ledger commit"]
 ```
 
-`Registry.Discover` skips a kind whose adapter answers `ErrUnsupported`, so Codex without `CODEX_HOME` contributes nothing to a broad walk; `Registry.Select` probes only the requested kind and reports the refusal. `harness.Select` returns `ErrNoInstance` on an empty match and `AmbiguousSelectionError` on more than one, rather than picking a native root. The adapter takes the lifecycle lock at `~/.atomic/install/operation.lock`, recovers unresolved journals oldest-first, and refuses on a recovery `conflict`. It then re-observes every resource under the lock, so a file that changed after projection refuses instead of being written around.
+`Registry.Discover` skips a kind whose adapter answers `ErrUnsupported`; `Registry.Select` probes only the requested kind and reports a refusal. Codex resolves its root from `CODEX_HOME`, else `~/.codex`. An absent root is not an installed target for automatic installation, but explicit selection can target it. `harness.Select` returns `ErrNoInstance` on an empty match and `AmbiguousSelectionError` on more than one, rather than picking a native root. The adapter takes the lifecycle lock at `~/.atomic/install/operation.lock`, recovers unresolved journals oldest-first, and refuses on a recovery `conflict`. It then re-observes every resource under the lock, so a file that changed after projection refuses instead of being written around.
 
 A resource whose observed digest already equals the intended digest skips the transaction: the observation is the verification, and its row rides along in the one ledger write. The OMP and Codex adapters run this sequence in their own `Enroll`. The Claude adapter runs it through `claude.Migrate`, which delegates to `installstate.Adopt`, then applies its owned `settings.json` members in `ApplyOwnedSettings` in a second acquisition of the lifecycle lock.
 
@@ -242,7 +242,7 @@ For global installation, each adapter publishes only the artifact kinds its capa
 
 | Surface | Claude | OMP | Codex |
 |---|---|---|---|
-| Native root | `CLAUDE_CONFIG_DIR`, else `~/.claude`; a distinct existing `~/.claude` is a second instance | `omp config path --json` per profile (`OMP_PROFILE` selects a named one); `~/.omp/agent` only when the `omp` binary is absent | `CODEX_HOME`; unset is `ErrUnsupported`, never a guess at `~/.codex` |
+| Native root | `CLAUDE_CONFIG_DIR`, else `~/.claude`; a distinct existing `~/.claude` is a second instance | `omp config path --json` per profile (`OMP_PROFILE` selects a named one); `~/.omp/agent` only when the `omp` binary is absent | `CODEX_HOME`, else `~/.codex` |
 | Steering | `<atomic>` block in [`CLAUDE.md`](../../CLAUDE.md) | `<atomic>` block in profile `AGENTS.md`, style always on | `<atomic>` block in `$CODEX_HOME/AGENTS.md`, imports stripped, style always on |
 | Shared package | none | `~/.atomic/packages/omp/atomic`: commands, skills, shipped rules, `extensions/atomic.ts` | `~/.atomic/packages/codex/atomic`: marketplace, plugin manifest, skills, rules, `rules/index.json`, `matcher.mjs` |
 | Commands | `commands/` from the manifest | copied to `<profile>/commands/` | unproven; reported |
@@ -605,7 +605,7 @@ flowchart TD
 
 - **Managed artifacts are refreshed, not preserved as overrides.** Atomic backs up owned agents and native-kind files before replacement or retirement, including edited bytes unless `--leave-unowned` blocks them. An edited owned OMP extension still blocks under every decision; a changed Codex hook member blocks until restored, removed, or `--replace`. Unowned files retain the replace-or-leave-unowned decision.
 - **Never guess a block boundary.** A file with `<atomic>` tags that do not parse as exactly one block refuses with `carries an ambiguous <atomic> block`. Fixing the tags by hand is the only path forward; Atomic appends a block only to a file that never carried tags.
-- **Codex needs `CODEX_HOME`.** With it unset, discovery returns `ErrUnsupported` and a broad `atomic install --all` silently has no Codex target; `--harness codex` reports the refusal.
+- **Bare `atomic install` skips a missing Codex root.** `atomic harness list` still reports it. Explicit Codex selection or `atomic install --all` can enroll it. `CODEX_HOME` takes precedence over `~/.codex`.
 - **Do not ignore `.omp/rules/atomic-wiki-*.md`.** OMP's rule scan skips files any Git ignore source covers, judged on the link path, so an ignore rule hides every card from OMP. The links are committed beside the cards they point to; Atomic reports an ignored link and does not stage it.
 - **Codex cards need trust.** An untrusted `PreToolUse` member never runs, so Codex sessions get no cards until the user trusts it in `/hooks`. Cards reach the model only on `apply_patch` edits, not on reads or shell edits.
 - **A mode change converts only the working directory's scope.** `atomic update` reshapes the pairs at `cwdSteeringRoot`; other repositories keep their old shape until `atomic repo init` or `atomic update` runs there, or `atomic wiki init` reshapes their wiki pair alone.

@@ -148,7 +148,7 @@ Workflow preferences are not config keys. The repo level is `<state-root>/workfl
 
 `atomic state migrate` moves Atomic's state, `workflow-preferences.md` included, out of legacy `.claude` into the migration destination: the selection record's root, else `state.dir`, else `.atomic`. It never reads `ATOMIC_STATE_DIR`, stages tracked renames, and deletes `.claude/.atomic-index/` instead of moving it, unless an MCP daemon is live there, which keeps the old index and is reported; the next `atomic code index` rebuilds in the state root. `atomic repo init` and `atomic update` run the migration once.
 
-The install side follows the same neutrality. A bare `atomic install` installs into every installed harness (Claude when its root exists, OMP for the `OMP_PROFILE` profile else the default, Codex only when `CODEX_HOME` names an existing directory, Claude when none) and prints a `detected:` line; `--harness` narrows it. `atomic update` adopts an unenrolled legacy Claude root once, when `~/.atomic/config.toml` carries the legacy `[install]` record without `adopted = true`, and stops naming the file on user content it will not overwrite; the install guide (`docs/guides/install.md`) lists the blockers.
+The install side follows the same neutrality. A bare `atomic install` installs into every installed harness (Claude when its root exists, OMP for the `OMP_PROFILE` profile else the default, Codex when its resolved root exists, Claude when none) and prints a `detected:` line; `--harness` narrows it. Codex resolves `CODEX_HOME` when set, else `~/.codex`; a missing root is excluded from automatic installation but can be selected explicitly. `atomic update` adopts an unenrolled legacy Claude root once, when `~/.atomic/config.toml` carries the legacy `[install]` record without `adopted = true`, and stops naming the file on user content it will not overwrite; the install guide (`docs/guides/install.md`) lists the blockers.
 
 A relative rung value must be a repository-relative path of safe segments (`ValidateStateDirPath` rejects an empty segment, `.`, and `..`); a selection record may hold an absolute directory, which is used as-is. `<project-key>` is the clone's main checkout root flattened to one path segment, so every worktree of one clone shares the selection and the project-keyed home (`reports/<branch>/`, `archive/<slug>/<created>/`, and `state-location.json` itself).
 
@@ -211,6 +211,12 @@ A relative rung value must be a repository-relative path of safe segments (`Vali
 
 
 ## Change log
+
+### 2026-12-07 — Codex default home
+
+**What changed:** Installed-harness discovery uses `~/.codex` when `CODEX_HOME` is unset, and explicit selection can target an absent root.
+
+**Why:** The default Codex home is supported, superseding the earlier requirement to set `CODEX_HOME`.
 
 ### 2026-11-12 — `steering.claude` key
 

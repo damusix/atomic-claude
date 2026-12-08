@@ -17,8 +17,8 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/doctor"
 	"github.com/damusix/atomic-claude/atomic/internal/embeddedcorpus"
 	"github.com/damusix/atomic-claude/atomic/internal/harness"
+	"github.com/damusix/atomic-claude/atomic/internal/harness/claude"
 	"github.com/damusix/atomic-claude/atomic/internal/harness/codex"
-	"github.com/damusix/atomic-claude/atomic/internal/harness/omp"
 	"github.com/damusix/atomic-claude/atomic/internal/install"
 	"github.com/damusix/atomic-claude/atomic/internal/installstate"
 	"github.com/damusix/atomic-claude/atomic/internal/managedfile"
@@ -1147,69 +1147,95 @@ func TestCodexPromisedCapabilitiesUnsupported(t *testing.T) {
 	recordScenario(t, ev)
 }
 
-// The default Codex home was never exercised, so with CODEX_HOME unset Atomic must
-// refuse or skip rather than guess ~/.codex.
-func TestCodexDefaultHomeUnsupported(t *testing.T) {
+func TestCodexDefaultHomeDiscovery(t *testing.T) {
 	home := isolatedHome(t)
+	root := filepath.Join(home, ".codex")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	t.Setenv(omp.ProfileEnv, "")
 	t.Setenv(codex.HomeEnv, "")
-	os.Unsetenv(codex.HomeEnv)
-
+	if err := os.Unsetenv(codex.HomeEnv); err != nil {
+		t.Fatal(err)
+	}
+	steps := scenarioStepsWith(home, claude.New(), codexAdapter())
 	ev := ScenarioEvidence{
-		Scenario:  "cp8b/codex/default-home-unsupported",
+		Scenario:  "cp8b/codex/default-home-discovery",
 		Group:     "codex",
-		Engine:    "install + harness",
-		Criterion: "an unset CODEX_HOME refuses by name when selected, is skipped by --all, and never fabricates a default-home delivery",
-		Command:   "install.Steps.Resolve (codex, then --all)",
-		Paths:     []string{home},
+		Engine:    "install + harness/codex",
+		Criterion: "with CODEX_HOME unset, explicit selection resolves ~/.codex even when missing; autodetection selects it only once it exists, without changing user files",
+		Command:   "install.Steps.Resolve (explicit selection and installed-harness detection)",
+		Paths:     []string{home, root},
 	}
+	defer func() { recordScenario(t, ev) }()
 
-	steps := scenarioSteps(home)
-	// Explicit selection surfaces the refusal where the user named the harness,
-	// and the refusal names the variable rather than guessing ~/.codex.
-	_, err := steps.Resolve(install.Selection{Kind: harness.KindCodex})
-	if err == nil {
-		t.Fatalf("naming codex with CODEX_HOME unset resolved an instance")
+	selected, err := steps.Resolve(install.Selection{Kind: harness.KindCodex})
+	if err != nil || len(selected) != 1 || selected[0].NativeRoot != root || selected[0].Exists {
+		t.Fatalf("explicit selection = %+v, %v; want missing Codex root %s", selected, err, root)
 	}
-	if !errors.Is(err, harness.ErrUnsupported) {
-		t.Errorf("the codex refusal does not carry ErrUnsupported: %v", err)
-	}
-	if !strings.Contains(err.Error(), codex.HomeEnv) {
-		t.Errorf("the codex refusal does not name %s: %v", codex.HomeEnv, err)
-	}
-	if strings.Contains(err.Error(), "converged") || strings.Contains(err.Error(), "installed") {
-		t.Errorf("the refusal reads as a delivery claim: %v", err)
-	}
-
-	// A broad walk skips the kind without error and contributes no Codex
-	// instance, so one unproven root cannot fail a whole-machine scan.
-	instances, err := steps.Resolve(install.Selection{All: true})
+	all, err := steps.Resolve(install.Selection{All: true})
 	if err != nil {
-		t.Fatalf("a broad --all walk failed on the unproven Codex root: %v", err)
+		t.Fatal(err)
 	}
-	for _, inst := range instances {
+	inst, err := harness.Select(all, harness.Selector{Kind: harness.KindCodex})
+	if err != nil || inst.NativeRoot != root || inst.Exists {
+		t.Fatalf("--all selected %+v, %v; want missing Codex root %s", inst, err, root)
+	}
+	detected, err := steps.Resolve(install.Selection{Detect: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, inst := range detected {
 		if inst.Kind == harness.KindCodex {
-			t.Errorf("--all surfaced a Codex instance %q from an unproven default root", inst.NativeRoot)
+			t.Fatalf("autodetection returned absent Codex instance %+v", inst)
 		}
 	}
-
-	// No delivery claim anywhere: no default home, no plugin package, and a
-	// converge attempt refuses without writing native bytes.
-	defaultRoot := filepath.Join(home, codex.DefaultHomeDir)
-	if _, err := os.Stat(defaultRoot); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the unsupported outcome created the default Codex root %s", defaultRoot)
-	}
-	if fileExists(codex.CachePath(defaultRoot)) {
-		t.Errorf("the unsupported outcome published a plugin cache tree")
-	}
-	if reports, err := steps.Converge(install.ConvergeRequest{Selection: install.Selection{Kind: harness.KindCodex}, Enroll: true}); err == nil {
-		t.Errorf("a Codex converge with no CODEX_HOME succeeded: %+v", reports)
-	}
-	if _, err := os.Stat(defaultRoot); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the refused converge created the default Codex root %s", defaultRoot)
+	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("selection created or could not inspect %s: %v", root, err)
 	}
 
-	ev.Outcome = "unset CODEX_HOME refused by name when selected, skipped by --all, and produced no default-root, package, or delivery claim"
-	recordScenario(t, ev)
+	writeTree(t, root, map[string]string{"config.toml": "# user configuration\n"})
+	before := treeDigest(t, home)
+	detected, err = steps.Resolve(install.Selection{Detect: true})
+	if err != nil || len(detected) != 1 || detected[0].Kind != harness.KindCodex || detected[0].NativeRoot != root || !detected[0].Exists {
+		t.Fatalf("autodetection = %+v, %v; want existing Codex root %s", detected, err, root)
+	}
+	if treeDigest(t, home) != before {
+		t.Fatal("autodetection changed the temporary home")
+	}
+	ev.Outcome = "explicit selection resolved the missing root without creating it; autodetection found the populated root without modifying the home"
+}
+
+func TestCodexDefaultHomeNativeConfig(t *testing.T) {
+	ev := ScenarioEvidence{
+		Scenario:  "cp8b/codex/default-home-native-config",
+		Group:     "codex",
+		Engine:    "codex CLI",
+		Criterion: "with CODEX_HOME unset, Codex reads a disabled server's configuration from ~/.codex/config.toml outside the working directory",
+		Command:   "codex mcp get runtimeproof --json",
+	}
+	binary, err := exec.LookPath("codex")
+	if err != nil {
+		recordScenarioSkip(t, ev, "codex binary unavailable: cannot observe its default configuration root")
+	}
+	home := isolatedHome(t)
+	root := filepath.Join(home, ".codex")
+	const marker = "runtimeproof-default-home-command"
+	writeTree(t, root, map[string]string{"config.toml": "[mcp_servers.runtimeproof]\nenabled = false\ncommand = \"" + marker + "\"\n"})
+	ev.Paths = []string{root}
+	defer func() { recordScenario(t, ev) }()
+
+	cmd := exec.Command(binary, "mcp", "get", "runtimeproof", "--json")
+	cmd.Dir = t.TempDir()
+	cmd.Env = []string{"HOME=" + home, "USERPROFILE=" + home, "PATH=" + os.Getenv("PATH")}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("codex mcp get: %v", err)
+	}
+	var server struct {
+		Transport struct {
+			Command string `json:"command"`
+		} `json:"transport"`
+	}
+	if err := json.Unmarshal(out, &server); err != nil || server.Transport.Command != marker {
+		t.Fatalf("codex mcp get = %s (%v); want command from %s", out, err, root)
+	}
+	ev.Outcome = "the native CLI returned the command present only in the temporary home's default Codex configuration"
 }

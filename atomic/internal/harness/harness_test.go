@@ -214,7 +214,7 @@ func TestCapabilityMatrixReflectsProbedRows(t *testing.T) {
 	if codex.Harness != KindCodex || codex.Version != "0.147.0" {
 		t.Errorf("codex matrix = %+v", codex)
 	}
-	if codex.Root.Env != "CODEX_HOME" || codex.Root.DefaultDir != "" {
+	if codex.Root.Env != "CODEX_HOME" || codex.Root.DefaultDir != ".codex" {
 		t.Errorf("codex root = %+v", codex.Root)
 	}
 	for _, role := range []Role{RoleStaticScope, RoleDeterministicDeny} {

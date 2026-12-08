@@ -15,14 +15,12 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/harness"
 )
 
-// HomeEnv relocates the Codex native root. Only a relocated root was observed,
-// so the variable, not a guessed directory, is the discovered root.
+// HomeEnv overrides the Codex home directory.
 const HomeEnv = "CODEX_HOME"
 
 // Native identities the generated plugin publishes.
 const (
-	// DefaultHomeDir is the documented native root, relative to the OS home. It
-	// was never observed, so it is only a diagnostic hint.
+	// DefaultHomeDir is relative to the user's home directory.
 	DefaultHomeDir = ".codex"
 	// MarketplaceName is the marketplace the generated tree registers as.
 	MarketplaceName = "atomic-claude"
@@ -79,16 +77,14 @@ func (a *Adapter) resolve() func(home string) (string, error) {
 	return DefaultHome
 }
 
-// DefaultHome resolves CODEX_HOME against home. An unset variable is unsupported
-// rather than a guess, because the default root was never observed.
+// DefaultHome resolves CODEX_HOME, or ~/.codex if it is unset.
 func DefaultHome(home string) (string, error) {
 	if strings.TrimSpace(home) == "" {
 		return "", errors.New("codex: discovery requires a home directory")
 	}
 	value := strings.TrimSpace(os.Getenv(HomeEnv))
 	if value == "" {
-		return "", fmt.Errorf("codex: %s is not set and the default %s root is unproven for the tested version; set %s to an isolated home and retry: %w",
-			HomeEnv, filepath.ToSlash(filepath.Join("~", DefaultHomeDir)), HomeEnv, harness.ErrUnsupported)
+		value = DefaultHomeDir
 	}
 	if !filepath.IsAbs(value) {
 		value = filepath.Join(home, value)

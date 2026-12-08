@@ -40,10 +40,10 @@ func validateArtifactCloneStage(loc bindingLocation, clonePath, stage string) er
 		filepath.Join(loc.home, ".agent"),
 		filepath.Join(loc.home, ".agents"),
 	}
-	if dir, err := codex.DefaultHome(loc.home); err == nil {
-		profiles = append(profiles, dir)
-		if value := strings.TrimSpace(os.Getenv(codex.HomeEnv)); !filepath.IsAbs(value) {
-			profiles = append(profiles, value)
+	if value := strings.TrimSpace(os.Getenv(codex.HomeEnv)); value != "" {
+		profiles = append(profiles, value)
+		if !filepath.IsAbs(value) {
+			profiles = append(profiles, filepath.Join(loc.home, value))
 		}
 	}
 	if dir := os.Getenv("PI_CONFIG_DIR"); dir != "" {

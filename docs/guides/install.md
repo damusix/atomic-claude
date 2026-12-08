@@ -11,7 +11,7 @@ You need these tools on your `PATH` before installing:
 - **GitHub CLI** (`gh`) for GitHub PRs, CI, and `/report-issue`. Authenticate with `gh auth login`.
 - **POSIX shell** — `bash` or `zsh`, plus standard utilities (`grep`, `sed`, `awk`, `find`, `jq`, etc.)
 - **Oh My Pi (OMP)** — optional second harness. A bare `atomic install` includes it once its agent root exists; narrow to it with `atomic install --harness omp`. Set `OMP_PROFILE` to use a named profile instead of the default one
-- **Codex CLI** (optional third harness) — a bare `atomic install` includes it only when `CODEX_HOME` is set to an existing directory; narrow to it with `CODEX_HOME=<root> atomic install --harness codex`. The only root Atomic will use is the one `CODEX_HOME` names; the default `~/.codex` was never observed at runtime, so Atomic refuses to guess at it
+- **Codex CLI** (optional third harness) — a bare `atomic install` includes it when its root exists. The root is `CODEX_HOME` when set, otherwise `~/.codex`; use `atomic install --harness codex` to select it explicitly.
 - **Docker** — only needed for the [evaluation environment](./evaluations.md), not for normal use
 
 
@@ -33,7 +33,7 @@ Atomic ships one authored corpus and projects it into each harness natively. A b
 atomic install
 ```
 
-Detection checks native roots. Claude counts when its root exists (`CLAUDE_CONFIG_DIR`, else `~/.claude`). OMP counts when the agent root of the `OMP_PROFILE` profile, else the default profile, exists. Codex counts only when `CODEX_HOME` is set to an existing directory. When none is found, the install targets Claude. The command prints what it picked before any plan:
+Detection checks native roots. Claude counts when its root exists (`CLAUDE_CONFIG_DIR`, else `~/.claude`). OMP counts when the agent root of the `OMP_PROFILE` profile, else the default profile, exists. Codex counts when its resolved root (`CODEX_HOME`, else `~/.codex`) exists. When none is found, the install targets Claude. The command prints what it picked before any plan:
 
 ```text
 detected: claude (/home/you/.claude), omp (<omp agent root>)
@@ -44,7 +44,7 @@ Under `--json` that line goes to stderr, so stdout stays one JSON document. Name
 ```bash
 atomic install --harness claude     # Claude Code only
 atomic install --harness omp        # Oh My Pi (OMP) only
-CODEX_HOME=~/.codex atomic install --harness codex   # Codex CLI only
+atomic install --harness codex      # Codex CLI only
 ```
 
 `--dry-run` prints the plan and writes nothing; `--yes` approves the printed plan without prompting; `--instance <root>` names a non-default target; `--all` covers every discovered instance. `--replace` and `--leave-unowned` are the batched decision for older-version artifacts the selected generation cannot prove. When a bare install or `--harness claude` selects a legacy Claude root (one an older `atomic claude install` wrote, not yet in the ledger), it adopts that root with one consent, which `--yes` covers; `--all` does not adopt: older-version artifacts are replaced, each with a recovery copy under `~/.atomic/backups/<operation>/`, and `--leave-unowned` keeps them instead. A blocked adoption stops the whole install with exit 1 and names the file to resolve. The command enrolls the target in `~/.atomic/install/ledger.json`, converges its native resources, and — for Claude — registers the session-start hook and seeds the Atomic output style into `~/.claude/settings.json`. Verify with `atomic doctor`, which reports the enrolled target among its checks.
@@ -97,13 +97,13 @@ Named profiles are discovered through `OMP_PROFILE`: a profile selector you alre
 
 ### Codex
 
-Codex installs through the same verbs. Its native root is the `CODEX_HOME` environment variable, the only root Atomic has observed Codex use, so the variable is how a home is named. A bare `atomic install` picks Codex up when the variable names an existing directory; `--harness codex` narrows to it:
+Codex installs through the same verbs. Atomic uses `CODEX_HOME` when set and `~/.codex` otherwise. A bare `atomic install` picks Codex up when the resolved root exists; `--harness codex` selects it explicitly:
 
 ```bash
-CODEX_HOME=~/.codex atomic install --harness codex
+atomic install --harness codex
 ```
 
-With `CODEX_HOME` unset, a broad walk reports the harnesses it can resolve and an explicit `--harness codex` or `harness enroll codex` refuses, naming the variable instead of guessing at `~/.codex`. `--all` with `--harness` or `--instance` is itself refused: a harness you name explicitly is never silently dropped from an all-target operation.
+An absent root is not an installed target during automatic discovery, but explicit `--harness codex` or `atomic harness enroll codex` can select it. Set `CODEX_HOME` to use a custom root; `--instance` can name a target explicitly. `--all` with `--harness` or `--instance` is refused: a harness you name explicitly is never silently dropped from an all-target operation. In the paths below, `$CODEX_HOME` denotes the resolved Codex root, including `~/.codex` when the variable is unset.
 
 Codex receives what codex-cli 0.147.0 was observed to load:
 

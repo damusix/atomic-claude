@@ -5,7 +5,6 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/damusix/atomic-claude/atomic/internal/artifacts"
@@ -100,8 +99,8 @@ func TestAdapterReportsCodexKindAndCapabilities(t *testing.T) {
 	if caps.Root.Env != HomeEnv {
 		t.Errorf("adapter root env %q disagrees with the CP0 row %q", HomeEnv, caps.Root.Env)
 	}
-	if caps.Root.DefaultDir != "" {
-		t.Errorf("CP0 row claims a default root %q; the default was never exercised", caps.Root.DefaultDir)
+	if caps.Root.DefaultDir != DefaultHomeDir {
+		t.Errorf("capability default %q, want %q", caps.Root.DefaultDir, DefaultHomeDir)
 	}
 	for _, role := range []harness.Role{
 		harness.RoleStaticScope,
@@ -145,21 +144,21 @@ func TestDiscoverResolvesConfiguredRoot(t *testing.T) {
 	}
 }
 
-// An unset CODEX_HOME must be an unsupported answer, never a guess at the
-// unobserved default root.
-func TestDiscoverReportsUnprovenDefault(t *testing.T) {
+func TestDiscoverDefaultHome(t *testing.T) {
 	home := newHome(t)
 	t.Setenv(HomeEnv, "")
 
-	_, err := New().Discover(home)
-	if err == nil {
-		t.Fatal("discovery accepted an unset CODEX_HOME")
-	}
-	if !errors.Is(err, harness.ErrUnsupported) {
-		t.Errorf("error %v does not report the surface unsupported", err)
-	}
-	if !strings.Contains(err.Error(), HomeEnv) {
-		t.Errorf("error %q does not name the variable to set", err)
+	root := filepath.Join(home, ".codex")
+	for _, exists := range []bool{false, true} {
+		if exists {
+			if err := os.Mkdir(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		instances, err := New().Discover(home)
+		if err != nil || len(instances) != 1 || instances[0].NativeRoot != root || instances[0].Exists != exists {
+			t.Fatalf("discover with default directory present=%t: instances=%+v, err=%v", exists, instances, err)
+		}
 	}
 }
 
