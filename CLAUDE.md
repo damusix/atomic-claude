@@ -243,7 +243,9 @@ Current notes:
 ## VitePress docs site (public, not bundled)
 
 
-The `.vitepress/` theme, `docs/index.md` landing page, and `package.json` are the public docs site only — **not** part of the Go build or the embedded bundle. Editing them does NOT require `make bundle`, and neither does `README.md` — the bundle mirror ships only what is under `context/`. Build/verify with `npm run docs:build` (~1.2s; harmless `@vueuse/core` `#__PURE__` Rollup warnings are expected).
+The public site is separate from the Go build and the embedded bundle. Site and README changes do not require `make bundle`; the bundle ships only files under `context/`.
+
+**Before every push**, run `npm run docs:build` from the repo root. Fix dead links before pushing; the Pages workflow runs on `main`, not on pull requests. Use relative links between published pages. For source files outside the site, use GitHub `blob/main` URLs and verify that each target exists. Keep VitePress dead-link checking enabled.
 
 
 ### Home feature-card icons — use an icon font, not inline SVG
