@@ -86,13 +86,7 @@ Start with the in-the-loop path while you build trust in the system, then reach 
 ## Keeping atomic current
 
 
-One command updates the binary and every harness target you enrolled:
-
-```text
-atomic update
-```
-
-This fetches the latest release, verifies its checksum, replaces the binary, converges already-enrolled targets with the replacement binary's embedded generation, applies migrations, and finishes with a health check. It never enrolls a new harness; add one with `atomic install` (or `--harness <claude|omp|codex>` to name it). The one exception is a Claude install an older version wrote: the first `atomic update` adopts it once, and stops with the file to resolve if it finds user content it will not overwrite. The [install guide](/guides/install#updating) owns the rest: the blocker list, the update flags, the background staging that makes the swap near-instant, and the merge flow that protects a hand-edited `~/.claude/CLAUDE.md`.
+Already using Atomic? Start with the [upgrade guide](./upgrades/) for your installed version.
 
 
 ## Where to go next

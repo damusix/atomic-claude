@@ -14,7 +14,7 @@
 
 <p align="center">
  <a href="docs/guides/install.md">Install</a> &bull;
- <a href="docs/guides/upgrade-7.md">Upgrade from 6.10</a> &bull;
+ <a href="docs/guides/upgrades/index.md">Upgrade</a> &bull;
  <a href="docs/reference/concepts.md">Concepts</a> &bull;
  <a href="docs/reference/workflow.md">Workflow</a> &bull;
  <a href="docs/reference/commands.md">Commands</a> &bull;
@@ -146,7 +146,9 @@ Atomic Claude dogfoods itself: [`context/`](context/) is both the shipped artifa
 | Code-intel MCP setup | [docs/guides/code-intel-mcp.md](docs/guides/code-intel-mcp.md) |
 | Concepts (how it flows) | [docs/reference/concepts.md](docs/reference/concepts.md) |
 | Conventions | [docs/reference/conventions.md](docs/reference/conventions.md) |
-| Install / update / uninstall | [docs/guides/install.md](docs/guides/install.md) |
+| Installation | [Install Atomic](docs/guides/install.md) |
+| Upgrades and migrations | [Choose an upgrade guide](docs/guides/upgrades/index.md) |
+| Harness management and uninstall | [Harness lifecycle](docs/reference/harness-lifecycle.md) |
 | Docker evaluation | [docs/guides/evaluations.md](docs/guides/evaluations.md) |
 | Contributing | [docs/guides/contributing.md](docs/guides/contributing.md) |
 | Credits | [docs/credits.md](docs/credits.md) |

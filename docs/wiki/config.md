@@ -436,7 +436,7 @@ Machine-written: `[install]` (version and artifact manifest), `[claude.agents.<n
 
 ## Coupling
 
-- **Upgrade procedure**: [`docs/guides/upgrade-7.md`](../guides/upgrade-7.md) covers the user-facing upgrade from 6.10 to 7.0.
+- **Upgrade procedure**: the [6 to 7 guide](../guides/upgrades/6-to-7.md) covers custom state locations and repository migration.
 - **harness** owns `atomic state adopt` and `atomic state migrate` ([`atomic/cmd/atomic/cmd_state.go`](../../atomic/cmd/atomic/cmd_state.go)), the enrollment ledger and install lifecycle whose paths `config/paths.go` defines, `runConfigAgents` convergence, and `convergeEnrolledTargets` after an update. It also owns the steering-mode conversion that `convergeSteeringMode` drives (`claude.ConvertScope`, `wiki.ConvertSteeringPair`, `realm.MoveCodeIndexBlock`) and the Codex hook trust records located through `CodexSessionStartPosition` and `CodexPreToolUsePosition`; see [`docs/wiki/harness.md`](harness.md). `AfterRepoStateMigration` is set by the wiki-card projection in [`atomic/cmd/atomic/cmd_cards.go`](../../atomic/cmd/atomic/cmd_cards.go) to re-project cards after a state move.
 - **code-intel** resolves its index through `config.IndexDir` / `IndexDBPath`, reads `[code] ignore` and `[comments] max_lines` from the repo config, and supplies `IndexInUse` for `removeLegacyIndex`; see [`docs/wiki/code-intel.md`](code-intel.md).
 - **signals** reads `output.signals.max_depth`, `config.ScanGlobs`, and the scratchpad and project directories as scan skip prefixes; see [`docs/wiki/signals.md`](signals.md).

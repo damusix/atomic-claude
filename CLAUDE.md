@@ -183,7 +183,9 @@ Only `docs/wiki/index.md` (the compact router) is `@-ref`'d. `docs/wiki/scan.md`
 | Path | Covers | Voice |
 |------|--------|-------|
 | `README.md` | project overview, install, commands, agents, skills | atomic-writing |
-| `docs/guides/install.md` | installation, updating, uninstalling | atomic-writing |
+| `docs/guides/install.md` | new installation and verification | atomic-writing |
+| `docs/guides/upgrades/` | update channels and flags, version-specific migration guides | atomic-writing |
+| `docs/reference/harness-lifecycle.md` | harness enrollment, ownership, hook trust, recovery and uninstall | atomic-writing |
 | `docs/guides/getting-started.md` | first-session quickstart, output style, repo setup, first task, updating | atomic-writing |
 | `docs/guides/knowledge-base.md` | karpathy realm, capture surfaces (research items with `01_raw/` stages, history captures, tickets), per-folder bucket indexes | atomic-writing |
 | `docs/guides/contributing.md` | contributing, build pipeline, testing | atomic-writing |
@@ -211,7 +213,7 @@ Only `docs/wiki/index.md` (the compact router) is `@-ref`'d. `docs/wiki/scan.md`
 
 **Ownership:** where two pages could carry the same fact, the owner below carries it and the sibling points. A doc edit that would restate an owned fact on a sibling page becomes a link instead.
 
-- `docs/guides/install.md` owns the update flags, the background staging mechanism, and the CLAUDE.md merge flow.
+- Keep `docs/guides/install.md` focused on getting a new user installed. Put update flags and staging in `docs/guides/upgrades/index.md`, major-version migration steps in its child guides, and the existing `CLAUDE.md` merge procedure in `docs/reference/harness-lifecycle.md`.
 - `docs/guides/getting-started.md` owns the first-session walkthrough (output style, repo setup, first task); `docs/reference/workflow.md` §0 compresses and points.
 - `docs/reference/concepts.md` owns harness detection and the state-path resolution order.
 - `docs/reference/code-intel.md` owns index setup and the `atomic code` verbs; guides show one invocation and point.

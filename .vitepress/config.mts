@@ -205,7 +205,13 @@ export default withMermaid(defineConfig({
                 text: 'Guides',
                 items: [
                     { text: 'Install', link: '/guides/install' },
-                    { text: 'Upgrade from 6.10 to 7.0', link: '/guides/upgrade-7' },
+                    {
+                        text: 'Upgrade', link: '/guides/upgrades/',
+                        items: [
+                            { text: '6 to 7', link: '/guides/upgrades/6-to-7' },
+                            { text: '7 to 8', link: '/guides/upgrades/7-to-8' },
+                        ],
+                    },
                     { text: 'Getting Started', link: '/guides/getting-started' },
                     { text: 'Knowledge Base', link: '/guides/knowledge-base' },
                     { text: 'Share a Realm', link: '/guides/realm-sharing' },
@@ -218,6 +224,7 @@ export default withMermaid(defineConfig({
                 text: 'Reference',
                 items: [
                     { text: 'Concepts', link: '/reference/concepts' },
+                    { text: 'Harness Lifecycle', link: '/reference/harness-lifecycle' },
                     { text: 'Workflow', link: '/reference/workflow' },
                     { text: 'Commands', link: '/reference/commands' },
                     { text: 'Skills', link: '/reference/skills' },
