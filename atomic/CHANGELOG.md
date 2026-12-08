@@ -23,6 +23,13 @@
 
 - Add the 6.10 to 7.0 upgrade guide, including custom state locations, staged repository moves, and recovery limits.
 
+## [8.0.1](https://github.com/damusix/atomic-claude/compare/v8.0.0...v8.0.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **codex:** default to ~/.codex for enrollment ([#363](https://github.com/damusix/atomic-claude/issues/363)) ([040b243](https://github.com/damusix/atomic-claude/commit/040b2439d06a493eaa90120f70e911717b9c2acb))
+
 ## [8.0.0](https://github.com/damusix/atomic-claude/compare/v7.0.0...v8.0.0) (2026-12-07)
 
 
