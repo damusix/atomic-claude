@@ -76,7 +76,7 @@ Consult the map before changing behavior here. Behavior changes stale the pages 
 - **Body** — the router's one-line domain description, then a typed pointer index: `Map:` (exactly one link, to the domain's wiki page), plus whichever of `Business:`, `Contracts:`, `References:`, `Guides:`, `Research:`, `Designs:`, `Related:` have a link, each checked to exist on disk and sorted by path. A fixed closing line ends every card verbatim, and the body caps at twelve links so an unchanged domain regenerates byte-identical.
 - **One entry per line** — every collection is a label with its entries nested beneath it, in the frontmatter and the body alike, so adding one glob or one doc is a one-line diff. A card is rewritten whenever its domain is re-dispatched, which makes its diff the thing people actually read; a flow-style array rewraps and reports the whole line as changed.
 
-The [output reference](../../context/skills/atomic-wiki/references/repo-output.md) defines pointer card formats. The [refresh workflow](../../context/skills/atomic-wiki/references/repo.md) defines which cards are published.
+The [output reference](https://github.com/damusix/atomic-claude/blob/main/context/skills/atomic-wiki/references/repo-output.md) defines pointer card formats. The [refresh workflow](https://github.com/damusix/atomic-claude/blob/main/context/skills/atomic-wiki/references/repo.md) defines which cards are published.
 
 **Where they live.** `<state-root>/rules/wiki/<domain>.md`. Resolve the state root with `atomic where --json`; older CLI versions use `.claude`. After publishing cards, `atomic wiki init --scope repo` projects them to enrolled harnesses on CLI versions that support projections. Edit source or wiki pages instead of the generated cards.
 
