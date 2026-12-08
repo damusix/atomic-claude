@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 
 	"github.com/damusix/atomic-claude/atomic/internal/codeintel/codectx"
 	"github.com/damusix/atomic-claude/atomic/internal/codeintel/db"
@@ -49,6 +50,9 @@ type Engine struct {
 	// Diagnostics from the last ensureIndexer boot's ignore-config load, so the
 	// CLI can report a degraded .claude/atomic.toml without failing the index.
 	ignoreWarnings []string
+	// resolved is false until Refresh has resolved everything this engine
+	// stored; a failed or cancelled pass leaves it false for a retry.
+	resolved atomic.Bool
 }
 
 // New creates an Engine bound to projectRoot, with the DB at the canonical
@@ -311,6 +315,29 @@ func (e *Engine) Sync(ctx context.Context) error {
 		return err
 	}
 	return e.orch.Sync(ctx, e.root)
+}
+
+// Refresh is Sync plus the framework pass and resolution, which it skips once
+// this engine has resolved and Sync stored or pruned nothing.
+func (e *Engine) Refresh(ctx context.Context) error {
+	if err := e.ensureIndexer(ctx); err != nil {
+		return err
+	}
+	syncErr := e.orch.Sync(ctx, e.root)
+	if e.orch.ChangedFiles() > 0 {
+		e.resolved.Store(false)
+	}
+	if e.resolved.Load() {
+		return syncErr
+	}
+	if _, err := e.ExtractFrameworkNodes(ctx); err != nil {
+		return errors.Join(syncErr, err)
+	}
+	if err := e.ResolveReferences(ctx); err != nil {
+		return errors.Join(syncErr, err)
+	}
+	e.resolved.Store(true)
+	return syncErr
 }
 
 // ResolveReferences turns unresolved references into edges.

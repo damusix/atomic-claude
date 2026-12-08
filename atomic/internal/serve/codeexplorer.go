@@ -32,9 +32,9 @@ type CodeEngine interface {
 	GetOutgoingEdges(ctx context.Context, nodeID string) ([]types.Edge, error)
 	GetAllNodes(ctx context.Context) ([]types.Node, error)
 	GetAllEdges(ctx context.Context) ([]types.Edge, error)
-	// IndexAll is the only method here that writes, reached solely by the
+	// Refresh is the only method here that writes, reached solely by the
 	// loopback-only reindex endpoint.
-	IndexAll(ctx context.Context) error
+	Refresh(ctx context.Context) error
 	Close()
 }
 

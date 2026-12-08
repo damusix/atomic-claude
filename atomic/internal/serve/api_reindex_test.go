@@ -12,7 +12,7 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/serve"
 )
 
-// blockingIndexEngine holds IndexAll open until released, so a test can
+// blockingIndexEngine holds Refresh open until released, so a test can
 // observe the running state rather than racing a job that finishes instantly.
 type blockingIndexEngine struct {
 	*fakeCodeEngine
@@ -21,7 +21,7 @@ type blockingIndexEngine struct {
 	calls   int
 }
 
-func (b *blockingIndexEngine) IndexAll(context.Context) error {
+func (b *blockingIndexEngine) Refresh(context.Context) error {
 	b.mu.Lock()
 	b.calls++
 	b.mu.Unlock()
@@ -137,7 +137,7 @@ func TestReindex_SecondRequestDoesNotStartAConcurrentRun(t *testing.T) {
 	waitFor(t, func() bool { return statusOf(t, h) == "done" }, "job to finish")
 
 	if got := eng.callCount(); got != 1 {
-		t.Errorf("IndexAll ran %d times, want exactly 1", got)
+		t.Errorf("Refresh ran %d times, want exactly 1", got)
 	}
 }
 
