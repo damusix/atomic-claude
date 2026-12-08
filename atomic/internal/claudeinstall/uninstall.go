@@ -140,7 +140,7 @@ func BuildUninstallPlanWithManifest(targetDir, home string, embeddedSHAs map[str
 func GenerateUninstallPrompt(targetDir, home string, plan UninstallPlan) string {
 	var sb strings.Builder
 
-	sb.WriteString("## Atomic Claude Uninstall\n\n")
+	sb.WriteString("## Atomic Uninstall\n\n")
 	sb.WriteString("Run these steps in order. Confirm the plan with the user before executing.\n\n")
 	sb.WriteString("### Plan\n\n")
 

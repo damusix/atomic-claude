@@ -3,22 +3,22 @@
 // No image asset — real text, crisp at any DPI, animates on load.
 const steps = [
     { label: 'plan', detail: 'spec written' },
-    { label: 'implement', detail: '4 checkpoints · TDD' },
+    { label: 'implement', detail: '3 checkpoints · TDD' },
     { label: 'review', detail: 'findings fixed' },
     { label: 'ship', detail: 'squash · merge' },
 ]
 </script>
 
 <template>
-    <div class="ac-term" role="img" aria-label="An /autopilot run taking GitHub issue 142 from plan to implement to review to a squashed, merged PR — hands-off.">
+    <div class="ac-term" role="img" aria-label="An /autopilot run taking GitHub issue 12 from plan to implement to review to a squashed, merged PR — hands-off.">
         <div class="ac-term__bar">
             <span class="ac-term__dots"><i></i><i></i><i></i></span>
-            <span class="ac-term__title">~/app</span>
+            <span class="ac-term__title">~/acme/shop-api</span>
         </div>
         <div class="ac-term__body">
             <div class="ac-term__cmd ac-row" style="--d: 0.05s">
                 <span class="ac-prompt">❯</span>
-                <span class="ac-cmd">/autopilot <span class="ac-arg">142</span> squash-and-merge</span>
+                <span class="ac-cmd">/autopilot <span class="ac-arg">12</span> squash-and-merge</span>
             </div>
             <div class="ac-term__steps">
                 <div
@@ -34,7 +34,7 @@ const steps = [
                 </div>
             </div>
             <div class="ac-term__done ac-row" style="--d: 2.5s">
-                issue <span class="ac-arg">#142</span> closed
+                issue <span class="ac-arg">#12</span> closed
             </div>
         </div>
     </div>

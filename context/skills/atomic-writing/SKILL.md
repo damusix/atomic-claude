@@ -6,7 +6,9 @@ description: >
   designs, research, commands, agents, skills, rules, and output styles.
 ---
 
-Write for the person who owns the decision and the agent following the same contract. Be plain, specific, and direct. Choose length and form by what the reader needs, not a compression quota. Show branches, loops, and handoffs when a diagram makes them easier to follow; do not duplicate a workflow in prose.
+Write for the person who owns the decision and the agent following the same contract. Be plain, specific, and direct. Choose length and form by what the reader needs, not a compression quota.
+
+People evolved to recognize fruit and predators, not to read text, so a reader takes in a shape before a sentence. When content has a shape (a process, a comparison, a hierarchy, a state), show the shape first and keep prose for the reasoning it cannot carry. Show branches, loops, and handoffs as a diagram when it makes them easier to follow; do not duplicate a workflow in prose.
 
 ## Read for the task
 

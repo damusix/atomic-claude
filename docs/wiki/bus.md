@@ -90,7 +90,7 @@ flowchart TD
     S["EnsureDaemon"] --> L["acquire flock on LockPath<br/>held for everything below"]
     L --> P{"dial + ping:<br/>version matches?"}
     P -->|yes| OK["return connected Client"]
-    P -->|"version differs"| SK["refuse: exit 7, never spawn.<br/>a peer may hold a live recv"]
+    P -->|"version differs"| SK["refuse: exit 6 (ExitUnreachable), never spawn.<br/>a peer may hold a live recv"]
     P -->|"no socket, or refused"| U["unlink stale socket"]
     U --> SP["spawn detached serve,<br/>poll for the socket"]
     SP --> P2{"re-probe"}
@@ -101,7 +101,63 @@ flowchart TD
 
 `maxSpawnAttempts` is 2: an initial spawn plus exactly one stale-socket retry. A daemon still unreachable after that is a crash loop, and retrying would turn a clear failure into a hang.
 
+A client that finds the daemon gone between commands (crashed, or stopped elsewhere) respawns it and retries once before surfacing an error. `recv` holds one long subscription instead of reconnecting per command, so a restart during it drops the connection; it reconnects on its own and keeps delivering, and exits non-zero if reconnecting fails rather than exiting 0 on a dead stream. A `closing` envelope ends `recv` cleanly instead of reconnecting, which would recreate the closed room.
+
+### Envelope fields
+
+
+Every wire message and every room-log line is one JSON envelope.
+
+| Field | Meaning |
+|-------|---------|
+| `id` | Short opaque string, unique across daemon restarts (logs outlive processes, so a per-process counter would collide). |
+| `room` | Owning room. |
+| `from`, `from_kind` | Sender name and kind (`agent` or `human`), assigned from the roster, never from the request. |
+| `from_repo`, `from_realm` | Sender position stamped from the roster at send time; omitted when empty. |
+| `to` | Addressee list; always present, `[]` for FYI. |
+| `reply_to` | `id` of the message answered, when replying. |
+| `ts` | Unix seconds. |
+| `text` | Body. Over `MaxTextBytes` (1 MiB) `send` rejects it; nothing truncates. |
+| `log` | Room-log path; set only on the synthetic drop-marker envelope. |
+| `closing` | `true` only on the final envelope `close` publishes. |
+
+`recv` and `tail` write one envelope per line, flushed immediately; the protocol is line-delimited JSON rather than request-scoped because a subscription's output is unbounded.
+
+### Persistence and rehydration
+
+
+The daemon has no memory between processes; `bus-roster.json` does. Before accepting any connection it rebuilds every room, member, `mode`, `kind`, `last_seen`, and halt flag and reason from that file, at startup rather than lazily, because a lazy rebuild drops members idle across the restart. `bus.json` is a one-time migration source when no roster file exists, then read on restart only to nudge `last_seen` forward. `last_seen` is persisted, so a member dead for hours reads as stale after a restart. `close` removes the room's memberships and halt state so a restart does not rebuild it, and leaves the log. A room is dropped when its last member leaves, except while a `tail` or `recv` subscriber is attached, since dropping it would orphan the subscriber; `close` is the operator-driven teardown.
+
+| Path under `~/.atomic/` | Contents |
+|------|----------|
+| `bus.sock`, `bus.lock` | Daemon socket; flock guarding spawn. |
+| `bus.json` | Client-written per-session joined-room state (rooms, name, `mode`, `kind`, `last_seen`, remote `--host`); CLI and serve write it. |
+| `bus-roster.json` | Daemon-only roster and halt state; the rehydration source. |
+| `rooms/<room>.log` | One JSON line per envelope, ever. |
+| `gateway/keys.json` | Gateway host only: enrolled key, id, name, time. `ATOMIC_BUS_KEY` is never written here. |
+
+### Serve `/bus` and eviction
+
+
+`atomic serve` renders `/bus` (loopback-only, even when serve binds `0.0.0.0`). Ending a member (`end`) evicts it and closes its stream; closing a room ends it for everyone with no resume. An evicted session's `recv` is refused until it rejoins, so eviction holds even when the closing envelope was not delivered. Both clear the persisted roster, or the next restart would undo them. Mechanics: [serve](../reference/serve.md).
+
+### Large payloads
+
+
+A message is a summary plus a pointer, not bulk transport. The convention is a markdown file referenced by **absolute** path (members run in different repos, so a relative path resolves against the receiver's cwd). Nothing enforces it: a 900 KB message is delivered whole into the receiver's context. The composing policy lives in `context/skills/atomic-bus/SKILL.md`.
+
+### Session identity resolution
+
+
+`join`, `leave`, `send`, `recv`, `status`, `chat` take the first available of: `--session`, `CLAUDE_CODE_SESSION_ID` (strong Claude Code detection), `CODEX_THREAD_ID` (strong Codex detection), `PI_SESSION_ID` (OMP). None means exit 2. The daemon treats connections claiming the same ID as one member. `who` and `prune` default to the session's last-joined room; for a named room the session ID can also look up the remote host.
+
+### Member kind and mode
+
+
+`kind` (`agent` or `human`) labels every envelope and decides whom the halt flag binds; `join` defaults to `agent`, `chat` joins as `human` automatically. `mode` (`participate`, `observe`) is independent: an observer is rostered and addressable but acts only when named. Unknown-addressee warnings go to stderr with exit 0; an ambiguous `--to` fragment is an error.
+
 ### Addressed versus FYI
+
 
 This is the anti-loop mechanism. `Envelope.To` always marshals as `[]`, never `null` and never omitted, so "addressed to nobody" can never be confused with "field absent" on the wire. Recipients branch on it:
 

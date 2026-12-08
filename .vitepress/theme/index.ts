@@ -42,7 +42,7 @@ export default {
             watch(() => route.path, run)
             return () =>
                 h(DefaultTheme.Layout, null, {
-                    // Scripted, navigable Atomic Claude session as the hero image.
+                    // Scripted, navigable Atomic session as the hero image.
                     'home-hero-image': () => h(SessionPlayer, { session: SESSION }),
                 })
         },

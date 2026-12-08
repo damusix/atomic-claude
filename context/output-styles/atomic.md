@@ -12,7 +12,7 @@ Pattern: `[thing] [action] [reason if non-obvious]. [next step].` Answer first. 
 
 # Format routing
 
-Prose when ≤2 entities. Otherwise the content's shape picks the format; the more visual, the better. Compose shapes only when the content has more than one. Fence whitespace-aligned text (markdown collapses spaces). One symbol vocabulary per reply. No box-drawing cards.
+Prose when ≤2 entities. Otherwise the content's shape picks the format. The more visual, the better: people evolved to recognize fruit and predators, not to read text. Compose shapes only when the content has more than one. Fence whitespace-aligned text (markdown collapses spaces). One symbol vocabulary per reply. No box-drawing cards.
 
 ```
 hierarchy -> tree / indented outline

@@ -1,189 +1,377 @@
-# Code intelligence
-
-Code intelligence gives Claude a real map of your codebase instead of a guess. `atomic code` parses your source into a symbol graph — every definition, every call, every import — stores it in a local SQLite database, and answers structural questions directly: where a symbol is defined, what calls it, what it calls, and what would break if you changed it.
-
-The rest of the atomic system uses that graph. When an index exists, agents that locate code, cluster domains, or check a diff's blast radius read the real dependency edges rather than grepping for names. When no index exists, every one of them falls back to `sg`/`grep` — the engine is an enhancement, never a requirement.
-
-The engine runs without CGO. Tree-sitter grammars are compiled to WebAssembly and executed through an embedded runtime, so a single static `atomic` binary parses every supported language with no system dependencies.
+# Code intel
 
 
-## What it indexes
-
-| Layer | Coverage |
-|-------|----------|
-| Languages | 31 — 23 via tree-sitter grammars, 5 via standalone regex extractors (including SQL), 3 file-level (YAML, Twig, properties) |
-| Frameworks | 23 web route resolvers: gin, chi, echo, fiber, gorilla (Go); express, nestjs, koa, hapi, fastify, sails, adonisjs (Node); fastapi, flask, django (Python); laravel, symfony (PHP); rails (Ruby); actix, axum, rocket (Rust); spring (Java); phoenix (Elixir) |
-| SQL | Schema relationship graph — tables, views, columns, procedures, triggers, constraints, foreign-key edges, write edges, and RLS policies across Postgres, MySQL, SQLite, and T-SQL/MSSQL |
-
-The indexer enumerates files with `git ls-files` (tracked and untracked, respecting `.gitignore`) and reads working-tree content. Outside a git repository, discovery falls back to a directory walk that skips common build/vendor directories but does not read `.gitignore` — a git repo is recommended for `.gitignore`-aware discovery.
+The code graph is a local index of your source code: every function and class, and which one calls which. `atomic code index` builds it and `atomic code callers <name>` reads it, so "what calls this?" is answered from the index instead of by grepping and guessing. It runs on your machine with no model, no API key, and no network. Atomic's agents read it when it exists and fall back to `grep` when it does not, so it is optional.
 
 
-## The verbs
-
-Run `atomic code <verb>` from your project root. Every query verb accepts `--json` for machine-readable output.
-
-| Verb | What it does |
-|------|--------------|
-| `index` | Build the index for every source file in the project |
-| `sync` | Incrementally re-index changed files and prune deleted ones (cheap, self-healing) |
-| `status` | Show index health (`--json` for machine-readable) |
-| `search` | Find symbols by name, kind, or language |
-| `callers` | What calls this symbol (`--depth` for multiple hops) |
-| `callees` | What this symbol calls (`--depth`) |
-| `impact` | Blast radius of changing this symbol (`--depth`) |
-| `node` | Detailed info for one symbol (`--file`/`--line` disambiguate same-named symbols) |
-| `files` | List indexed files (optional path/pattern filter) |
-| `affected` | Test files transitively affected by a set of changed files (`--test-glob` to scope tests, `--stdin` to read paths) |
-| `explore` | Gather context for a natural-language query (markdown output) |
-| `mcp` | Run the MCP server over stdio (see [Code-intel MCP](/guides/code-intel-mcp)) |
-| `comments` | Comments a diff adds, one line each with `path:line`, span, and first words; `--diff <range>` picks the diff, exit 1 when one exceeds `[comments] max_lines` |
-
-Start with `explore` when you don't yet know the exact symbol. `atomic code explore "how does session refresh work"` returns a bundled digest — the relevant definitions, files, and call relationships — in one query, instead of running `search`, `callers`, and `callees` separately and stitching the results together. Once `explore` points you at a symbol, the targeted verbs (`callers`, `callees`, `impact`) drill into it precisely. Atomic's investigator, reviewer, and wiki agents follow the same order automatically: explore to orient, then drill in.
+## See it work
 
 
-## Using it without Claude
+`shop-api`, the example repo of the fictional Acme Coffee shop, is a small Python backend. `charge_card` in `shop/payments.py` is called from `place_order` and `refund_order`, and `main` reaches it through `place_order`. The index covers its 14 source files:
 
-
-The engine is a CLI first. Claude is one consumer of the graph; you are another. Every verb runs from your terminal with no model, no API key, and no network. Indexing parses your working tree locally, and a query is a read against the local SQLite file, so the whole thing works offline.
-
-Index once, then query directly:
-
-```bash
-atomic code index                          # build the graph (once)
-atomic code search PaymentService          # where is this defined
-atomic code callers chargeCard             # who calls it, before you change it
-atomic code impact --depth 2 validateToken # what breaks if you change it
-atomic code sync                           # refresh after edits
+```
+shop-api/
+├── db/
+│   └── schema.sql
+├── shop/
+│   ├── __init__.py
+│   ├── app.py
+│   ├── catalog.py
+│   ├── cli.py
+│   ├── db.py
+│   ├── money.py
+│   ├── orders.py
+│   ├── payments.py
+│   ├── refunds.py
+│   └── stock.py
+└── tests/
+    ├── __init__.py
+    ├── test_orders.py
+    └── test_refunds.py
 ```
 
-Flags go before or after the positional argument: `atomic code impact validateToken --depth 2` is the same call as `atomic code impact --depth 2 validateToken`. Words that are not flags join into the query or symbol. To pass a word that starts with `-` as part of the query, put it after `--`.
-
-This is a structural alternative to `grep` for the questions grep answers badly. `grep chargeCard` matches the string in comments, strings, and unrelated names; `atomic code callers chargeCard` returns the actual call sites from the parsed graph. The `callers`, `callees`, and `impact` verbs have no grep equivalent at all, because they traverse edges rather than text.
-
-Add `--json` to any query verb and the output pipes into scripts, `jq`, an editor integration, or a CI step:
+Build the index once, then ask:
 
 ```bash
-# Lint rule: fail if anything still calls a deprecated function.
-test -z "$(atomic code callers --json legacyAuth | jq '.Edges[]')" \
-  || { echo "legacyAuth still has callers"; exit 1; }
+atomic code index
 ```
 
-`atomic code affected` is built for CI test selection: give it the files a change touched and it returns the test files transitively affected, so a pipeline runs the tests that matter instead of the whole suite.
+```
+indexing /Users/you/acme/shop-api…
+indexed: 14 files, 105 nodes, 127 edges
+```
+
+A node is a function, class, route, table, column, import, or file. An edge is a link between two of them, such as "calls".
+
+```bash
+atomic code search charge_card       # where is it defined?
+```
+
+```
+function  charge_card  shop/payments.py:8  score=27.358
+function  test_charge_card_declines_a_declined_token  tests/test_orders.py:25  score=22.960
+```
+
+Search matches names, so the test whose name contains `charge_card` is a hit too.
+
+```bash
+atomic code callers charge_card      # what calls it, directly or through other functions?
+```
+
+```
+function  main  shop/cli.py:9
+function  place_order  shop/orders.py:27
+function  charge_card  shop/payments.py:8
+function  test_charge_card_declines_a_declined_token  tests/test_orders.py:25
+function  refund_order  shop/refunds.py:21
+```
+
+Each line is the kind, the name, and `file:line`. `main` is listed because it calls `place_order`, which calls `charge_card`. The symbol you asked about is always in its own result. Add `--depth 1` to keep only direct callers: `place_order`, `refund_order`, and the test.
+
+```bash
+atomic code explore "charge card"    # a digest for a question in words
+```
+
+```
+## Call paths
+
+- main → place_order → charge_card
+- test_charge_card_declines_a_declined_token → charge_card
+- refund_order → charge_card
+```
+
+The full `explore` output also lists the matching symbols grouped by file, and the call relationships (`place_order → charge_card (calls)`).
+
+After you add code, refresh the index. This adds `retry_payment` to `shop/cli.py`, a new caller of `charge_card`:
+
+```diff
+--- a/shop/cli.py
++++ b/shop/cli.py
+@@ -4,6 +4,7 @@ import argparse
+
+ from . import db
+ from .orders import add_to_cart, cart_items, cart_total, place_order
++from .payments import charge_card
+
+
+ def main(argv=None):
+@@ -20,3 +21,7 @@ def main(argv=None):
+     order_id = place_order(conn, customer_id, items, args.token)
+     print(f"order #{order_id} paid: {cart_total(items)} cents")
+     return order_id
++
++
++def retry_payment(card_token, amount_cents):
++    return charge_card(card_token, amount_cents)
+```
+
+```bash
+atomic code status | grep pending    # pending changes: 1
+atomic code sync
+atomic code callers --depth 1 charge_card
+```
+
+```
+pending changes: 1
+synced: 14 files, 107 nodes, 130 edges
+function  retry_payment  shop/cli.py:26
+function  place_order  shop/orders.py:27
+function  charge_card  shop/payments.py:8
+function  test_charge_card_declines_a_declined_token  tests/test_orders.py:25
+function  refund_order  shop/refunds.py:21
+```
+
+
+## Which command answers which question
+
+
+| You want to know | Run | What comes back |
+|------------------|-----|-----------------|
+| Where is `charge_card` defined? | `atomic code search charge_card` | Kind, name, `file:line` |
+| What does one symbol look like? | `atomic code node charge_card` | Its file and line range |
+| Who calls it? | `atomic code callers charge_card` | Every caller, up to `--depth` hops away |
+| What does it call? | `atomic code callees place_order` | Everything it calls, up to `--depth` hops |
+| What could break if I change it? | `atomic code impact charge_card` | Every symbol that reaches it through calls |
+| Where do I start on a vague question? | `atomic code explore "how do refunds work"` | Matching symbols and call paths in one markdown digest |
+| Which tests could a change affect? | `atomic code affected shop/payments.py` | Test files that depend on the changed files |
+
+
+## How it works
+
+
+```mermaid
+flowchart TD
+    S["Your source files<br/>(tracked and untracked in git)"] --> I["atomic code index / sync"]
+    I --> DB[("Index: one SQLite file<br/>.atomic/.atomic-index/atomic.db")]
+    DB --> Q["atomic code search, callers, ...<br/>run by you or your agent"]
+```
+
+`index` reads every source file once. `sync` re-reads only files that changed and drops deleted ones. Nothing refreshes the index in the background unless an [MCP server](/guides/code-intel-mcp) is running, and that one re-syncs every 10 seconds.
+
+
+## Query reference
+
+
+Every query verb accepts `--json`. Flags can go before or after the symbol: `atomic code impact charge_card --depth 2` equals `atomic code impact --depth 2 charge_card`. To pass a word that starts with `-`, put it after `--`.
+
+| Verb | What it does | Notable flags |
+|------|--------------|---------------|
+| `index` | Build the index for every source file | `--profile` prints per-phase timing |
+| `sync` | Re-index changed files, prune deleted ones | |
+| `status` | Index health | `--json` |
+| `search <query>` | Find symbols by name, kind, or language | `--limit N` (default 20) |
+| `callers <symbol>` | What calls the symbol | `--depth N` (default 3) |
+| `callees <symbol>` | What the symbol calls | `--depth N` (default 3) |
+| `impact <symbol>` | Blast radius of changing the symbol | `--depth N` (default 3) |
+| `node <symbol>` | Details for one symbol | `--file`, `--line` (needs `--file`) to pick between same-named symbols |
+| `files [pattern]` | List indexed files | |
+| `affected [paths…]` | Test files transitively affected by changed files | `--test-glob`, `--stdin`, `--depth N` (default 5) |
+| `explore <query>` | Digest for a natural-language question | |
+| `comments` | Comments a diff adds | `--diff <range>` (default `HEAD`) |
+| `mcp` | MCP server over stdio; see [Code MCP](/guides/code-intel-mcp) | |
+
+`callers`, `callees`, and `impact` follow graph edges, so `grep` has no equivalent. `grep charge_card` also matches comments and strings; `atomic code callers charge_card` returns call sites the indexer resolved.
+
+
+## Use it in scripts and CI
+
+
+Fail a build while anything still calls a function you are removing. In `shop-api`, `charge_card` is a stub until the payment provider is chosen, so this check fails while code still calls it:
+
+```bash
+test -z "$(atomic code callers --json charge_card | jq '.Edges[]')" \
+  || { echo "charge_card still has callers"; exit 1; }
+```
+
+```
+charge_card still has callers
+```
+
+Run only the tests a change can affect:
 
 ```bash
 atomic code affected --json $(git diff --name-only main...HEAD)
 ```
 
-The MCP server below is the conversational front end to this same graph. The CLI is the scriptable one.
+`affected` follows imports between files. On `shop-api`, `atomic code affected shop/payments.py` prints `(no affected test files found)`, and `--json` prints `null`.
 
 
-## Counting comments in a diff
+## Count comments in a diff
 
-`atomic code comments` reads `git diff -U0` and lists every full-line comment the diff adds, classified by file extension. It does not see trailing comments on a code line or docstring string literals, only whole comment lines. It needs git, not the index, so it runs in a repo with no database and never opens `atomic.db`.
+
+`atomic code comments` lists the full-line comments a diff adds. It needs git, not the index. It ignores trailing comments and docstring literals.
 
 ```
 comments added: 2 (max_lines 2)
-atomic/internal/x.go:3   1 line    Greet returns a greeting for name.
-atomic/internal/x.go:8   3 lines   This block handles the retry path when the upstream call tim   OVER
+shop/payments.py:14   4 lines   Cards that the provider declines are never retried here. The   OVER
+shop/payments.py:20   1 line    A negative amount is a refund, so the reference starts with
 ```
 
-The implementer, reviewer, and auditor each run it on their diff. See [`.atomic/atomic.toml`](/reference/atomic-toml) for the `[comments] max_lines` key.
+That is the output after adding a four-line comment and a one-line comment to `charge_card` in `shop/payments.py`.
+
+It exits 1 when a comment exceeds `[comments] max_lines`. See [`.atomic/atomic.toml`](/reference/atomic-toml). The implementer, reviewer, and auditor agents run it on their diffs.
+
+
+## What it indexes
+
+
+| Layer | Coverage |
+|-------|----------|
+| Languages | 31, parsed with tree-sitter grammars, standalone extractors (SQL), or file-level indexing (YAML, Twig, properties) |
+| Web frameworks | Routes for gin, chi, echo, fiber, gorilla (Go); express, nestjs, koa, hapi, fastify, sails, adonisjs (Node); fastapi, flask, django (Python); laravel, symfony (PHP); rails (Ruby); actix, axum, rocket (Rust); spring (Java); phoenix (Elixir) |
+| SQL | Tables, views, columns, procedures, triggers, constraints, foreign keys, and write edges across Postgres, MySQL, SQLite, and T-SQL; also Snowflake and dbt models |
+| SQL inside code | Statements in string literals of 20 host languages, such as a Python `db.execute(...)` |
+
+On `shop-api`, the three routes in `shop/app.py` are nodes, and so are the tables in `db/schema.sql`. A table's callers include the file whose SQL strings mention it:
+
+```bash
+atomic code search route
+atomic code callers refunds
+```
+
+```
+route  GET /cart  shop/app.py:11  score=13.500
+route  POST /checkout  shop/app.py:17  score=13.500
+route  POST /refunds  shop/app.py:25  score=13.500
+
+file  shop/db.py  shop/db.py:1
+table  refunds  db/schema.sql:34
+```
+
+`shop/db.py` is listed because its `INSERT_REFUND` and `SUM_REFUNDS` strings refer to `refunds`.
+
+The indexer reads the files `git ls-files` lists (tracked and untracked, honoring `.gitignore`) and their working-tree content. Outside a git repository it walks the directory and does not read `.gitignore`.
+
+Embedded SQL, SQL lineage, and extractor rules are in the [code-intel wiki page](https://github.com/damusix/atomic-claude/blob/main/docs/wiki/code-intel.md).
+
 
 ## Where the index lives
 
-The index is a single SQLite file at `<state-root>/.atomic-index/atomic.db`, which is `.atomic/.atomic-index/atomic.db` under the default state root. A custom root from `ATOMIC_STATE_DIR`, `atomic state adopt`, or `state.dir` moves it with the rest of the state; the [resolution order](/reference/concepts#state-root-resolution-order) decides, and `atomic where --json` prints the resolved `state_root`. `atomic state migrate` moves Atomic's state out of legacy `.claude` (into `.atomic` by default), and `atomic repo init` and `atomic update` run it once on their own. The migration does not move the index. It deletes `.claude/.atomic-index/` and leaves the next `atomic code index` to build a fresh one in the state root. While an MCP daemon is live on the legacy index, it keeps that directory and reports it instead. The index is project-scoped, added to `.gitignore` on first index, and never committed. Delete the file to discard the index; rebuild with `atomic code index`.
 
-Because the indexer reads working-tree content, a `sync` after an edit makes the graph reflect uncommitted changes — which is why the implementation loop re-syncs after each change so a reviewer's `impact` query sees current code.
+The index is one SQLite file at `<state-root>/.atomic-index/atomic.db`: `.atomic/.atomic-index/atomic.db` under the default [state root](/reference/concepts#state-root). In `shop-api`:
+
+```
+shop-api/
+└── .atomic/
+    ├── .atomic-index/
+    │   └── atomic.db
+    └── rules/
+        └── wiki/
+```
+
+The `rules/` folder is the repo wiki's pointer cards, which are committed. The index next to it is not.
+
+`atomic where --json` prints the resolved `state_root`; the [resolution order](/reference/concepts#state-root-resolution-order) explains how it is chosen. `atomic code index` adds the file to `.gitignore`. It is project-scoped and never committed. Delete it to discard the index.
+
+`atomic state migrate` deletes a legacy `.claude/.atomic-index/` instead of moving it, so run `atomic code index` once after migrating. If an MCP server is still running on the legacy index, the directory is kept and reported.
+
+A `sync` after you add a function makes the graph reflect uncommitted changes, as with `retry_payment` above.
+
+`atomic doctor` check 11 reports whether an existing index is stale. A missing index is informational, never a failure.
 
 
-## Excluding files from the index
+## Exclude files
 
-A committed `.atomic/atomic.toml` keeps vendored trees, generated output, and build artifacts out of the graph:
+
+Keep vendored trees, generated output, and build artifacts out of the graph in a committed `.atomic/atomic.toml`:
 
 ```toml
 [code]
 ignore = ["vendor/**", "*.min.js"]
 ```
 
-A newly ignored file is pruned from an already-built index on the next `index` or `sync`. For the pattern-matching rules, which are not gitignore rules, and the caveat for repos that gitignore `.atomic/` wholesale, see [`.atomic/atomic.toml`](/reference/atomic-toml).
+A newly ignored file is pruned on the next `index` or `sync`. The patterns are not gitignore rules; see [`.atomic/atomic.toml`](/reference/atomic-toml) for matching rules and the caveat when `.atomic/` is gitignored.
 
 
-## Wiki realm federation
-
-From a registered realm root, `atomic code` can index and query member repositories without writing into those repositories.
-
-**Position-sensing.** The command figures out the right scope from your current directory:
-
-- Run from the realm root → fans out across all member repos.
-- Run from inside a member repo directory → queries that member alone.
-- Run in a standalone repo with a local index → standard single-repo behavior, unchanged.
-- Run outside any realm with no local index → error: "no index — run atomic code index".
-
-**Realm storage.** Member dbs live at `<realm>/.atomic/<key>.db` (one per repo). The realm config lives at `<realm>/.atomic/code.toml` (seeded automatically on first `atomic code index`, append-only — manual edits survive subsequent runs). Nothing is written into any member repo.
-
-**Fan-out output.** Human-readable results are grouped under `[<key>]` headers, one section per member. `--json` returns a `{ "<key>": <results> }` object. Members with no db are skipped with a `[key] not indexed` warning; the rest complete normally.
-
-**Filtering.** `--only <keys>` and `--exclude <keys>` (comma-separated) limit the fan-out to specific members. Filtering applies to which repos are queried, not to which symbols are returned.
-
-**Session awareness.** A `<code-index>` block written into the realm root file Claude loads lists each member's key: `AGENTS.md` under the `agents-md` [steering mode](/reference/atomic-toml#steering-claude), else `CLAUDE.md`. A mode change moves the block with the conversion. When a session reads that block, it knows the realm scope, which repos are indexed, and how to apply the position-sensing rule. A routine `atomic code index` run produces no diff in that file when membership is unchanged.
-
-**Doctor check 11.** In a realm, `atomic doctor` check 11 aggregates member-db health into one summary line, naming only the repos that need action — stale members, unindexed members, or a mix. A missing index is informational (opt-in), not an error.
-
-**Federation, not merger.** Each member's graph is independent — no cross-repo symbol edges or call paths span members. A call from repo A into repo B stays unresolved in A's graph. This is a deliberate scope boundary; merged graphs are a non-goal.
+## Realm repositories
 
 
-## Index maintenance
+A [realm](/reference/concepts#realm) is a folder that holds several repositories. From a realm root, `atomic code` indexes and queries member repositories without writing into them.
 
+| You run it from | It queries |
+|-----------------|------------|
+| The realm root | Every member repository |
+| Inside a member repository | That member only |
+| A standalone repository with a local index | That repository, as usual |
+| Anywhere else | Fails with "index not initialized" and tells you to run `atomic code index` |
 
-Build or sync the graph explicitly using `atomic code index` or `atomic code sync`. Planning, implementation, and wiki prompts do not maintain the graph or require one. For unfamiliar source, they can ask an inexpensive read-only scout for file locations and evidence.
+- Member indexes live at `<realm>/.atomic/<key>.db`, configured by `<realm>/.atomic/code.toml`. Atomic creates that file on the first `atomic code index`, and your edits survive later runs.
+- Output is grouped under `[<key>]` headers. With `--json` you get `{ "<key>": results }`. A member with no index is skipped with a `[key] not indexed` warning.
+- `--only <keys>` and `--exclude <keys>` (comma-separated) choose which members are queried.
+- Members are independent: a call from one repository into another stays unresolved. There are no cross-repository edges.
+- After `atomic code index`, a `<code-index>` block in the realm's root [steering](/reference/concepts#steering) file (`CLAUDE.md`, or `AGENTS.md` in `agents-md` mode) lists the members, so a session knows which repositories are indexed. Unchanged membership produces no diff.
+- `atomic doctor` check 11 summarizes member index health in one line.
 
-`atomic doctor` reports whether an existing index is stale. A missing index is informational.
-
-
-## MCP for the interactive session
-
-The subagents above shell out to `atomic code … --json` and need no MCP. MCP is a separate, opt-in convenience for *your* interactive session: register `atomic code mcp` as a project-scoped server and you can ask "what calls this?" in natural language and Claude answers from the graph. Setup and the tool list are in [Code-intel MCP](/guides/code-intel-mcp).
-
-**Per-repo serving with `--repo`.** `atomic --repo <abs-path> code mcp` starts a daemon for any repo regardless of the current working directory — cwd-independent. A realm member path (`<realm>/server`) resolves to its realm db (`<realm>/.atomic/server.db`) automatically; a standalone repo path resolves to its local index. The socket and lock files live next to the db, so multiple daemons for different repos never collide. Configure N entries in `.mcp.json` to serve multiple repos concurrently:
-
-```json
-{
-  "mcpServers": {
-    "atomic-code-server": { "command": "atomic", "args": ["--repo", "/abs/path/server", "code", "mcp"] },
-    "atomic-code-gui":    { "command": "atomic", "args": ["--repo", "/abs/path/gui",    "code", "mcp"] }
-  }
-}
-```
-
-**Self-sync.** The daemon re-syncs its index every 10 seconds (named constant `SyncInterval`). Use `--no-watch` to disable background sync, or `--watch-interval <dur>` to override the interval. The poller is single-flight — if a sync is already in progress the next tick is skipped.
-
-
-## Embedded SQL extraction
-
-SQL embedded in host-language string literals is extracted alongside the host file's symbols. A Go raw-string migration, a Python `db.execute(...)` call, or a TypeScript template literal containing a `CREATE TABLE` or `SELECT` statement becomes part of the graph just like a dedicated `.sql` file would.
-
-**What qualifies.** A string literal is admitted when it is either DDL (`CREATE TABLE|VIEW|INDEX|SEQUENCE|TRIGGER|FUNCTION|PROCEDURE|SCHEMA` followed by a valid identifier) or DML (`SELECT`, `INSERT INTO`, `UPDATE`, `DELETE FROM`, `MERGE INTO` as the first token) carrying at least one structural corroboration: a comma, a comparison operator, a quoted string, or a placeholder. Prose like `"choose an item from the dropdown"` satisfies neither, so it never reaches the SQL extractor. Python docstrings are excluded outright, whatever they contain.
-
-**What you get.** DDL produces the same table, column, constraint, and foreign-key nodes a standalone `.sql` file would. DML produces references to the tables it reads or writes, owned by the function containing the literal. Line numbers are file-absolute, so a `CREATE TABLE` on line 80 of a migration is recorded at line 80 rather than at an offset inside the literal.
-
-**Interpolation** is replaced with a `?` placeholder before admission, across every language whose strings support it. An interpolated value (`WHERE id = {id}`) leaves the table name intact and extracts normally; an interpolated table name (`FROM {table}`) becomes `FROM ?`, which is not a valid identifier, so no table reference is emitted rather than a wrong one.
-
-**Twenty host languages** are covered, including secondary string forms where SQL commonly lives: C++ and Rust raw strings, Kotlin, Scala, and Swift triple-quoted blocks, PHP and Ruby heredocs, Lua long brackets, C# verbatim strings, and Java text blocks.
-
-**Known limitation.** A query assembled by concatenation (`"SELECT " + cols + " FROM t"`) is not reconstructed; only the first fragment is seen.
-
-**Standalone SQL files.** Files with `.sql`, `.ddl`, `.pgsql`, `.mysql`, or `.sql.jinja` extensions route through the standalone SQL extractor. Beyond ANSI/Postgres/MySQL/T-SQL DDL, it covers Snowflake constructs — stages, streams, tasks (with `AFTER` dependency edges), file formats, `COPY INTO` lineage, and clones — and dbt models: the `ref()`/`source()` DAG, `{% macro %}` definitions with macro-scoped lineage, versioned refs (`ref('m', v=2)` → `m_v2`), and `config(alias=…)`. It emits `stage`, `stream`, `task`, `file_format`, `model`, `macro`, and `script` nodes alongside the usual table/view/column/constraint kinds. T-SQL routine bodies add intra-procedure lineage: local temp tables (`#tmp`) and table variables (`@t`) are scoped to their declaring routine (two procedures' `#tmp` stay distinct), `OUTPUT … INTO` records its write target, and qualified column references (`alias.col`) resolve through the `FROM`/`JOIN` aliases to the specific column. Embedded extraction only runs on host-language files.
-
-
-## Getting started
+In the example realm `~/acme`, which holds `shop-api` and `shop-web`, the first run indexes only `shop-api`:
 
 ```bash
-# from your project root
-atomic code index            # build the index once
-atomic code search --json UserService
-atomic code callers --json handleLogin
-atomic code impact --depth 2 --json PaymentService
-atomic code sync             # refresh after edits
+cd ~/acme
+atomic code index
 ```
 
-Once indexed, the agents and commands above start using the graph automatically. Optionally register the [MCP server](/guides/code-intel-mcp) to query it conversationally.
+```
+[shop-api] indexing /Users/you/acme/shop-api…
+[shop-api] indexed: 14 files, 105 nodes, 127 edges
+```
+
+`shop-web` has no repo wiki yet, so the realm scan reports it `pending`, and `.atomic/code.toml` marks it `exclude = true`:
+
+```toml
+[[member]]
+key = 'shop-api'
+path = 'shop-api'
+exclude = false
+
+[[member]]
+key = 'shop-web'
+path = 'shop-web'
+exclude = true
+```
+
+Set `exclude = false` for `shop-web` and index again:
+
+```
+[shop-api] indexing /Users/you/acme/shop-api…
+[shop-api] indexed: 14 files, 105 nodes, 127 edges
+[shop-web] indexing /Users/you/acme/shop-web…
+[shop-web] indexed: 4 files, 18 nodes, 25 edges
+```
+
+Queries from the realm root now fan out to both members. `charge_card` exists only in `shop-api`, and `shop-web` has its own `checkout`:
+
+```bash
+atomic code callers --depth 1 charge_card
+atomic code search --only shop-web checkout
+```
+
+```
+[shop-api]
+function  place_order  shop/orders.py:27
+function  charge_card  shop/payments.py:8
+function  test_charge_card_declines_a_declined_token  tests/test_orders.py:25
+function  refund_order  shop/refunds.py:21
+[shop-web]
+[shop-web] atomic code callers: symbol "charge_card" not found
+
+[shop-web]
+function  checkout  src/checkout.ts:3  score=22.563
+import  checkout  src/main.ts:2  score=13.683
+file  src/checkout.ts  src/checkout.ts:1  score=8.607
+```
+
+The `<code-index>` block in `~/acme/CLAUDE.md` lists both members:
+
+```
+<code-index>
+<member key="shop-api" path="shop-api" />
+<member key="shop-web" path="shop-web" />
+</code-index>
+```
+
+The full contract is in the [code-intel wiki page](https://github.com/damusix/atomic-claude/blob/main/docs/wiki/code-intel.md).
+
+
+## Use it from your agent
+
+
+[Code MCP](/guides/code-intel-mcp) registers `atomic code mcp` as an MCP server, so you can ask "what calls this?" in a conversation. Atomic's own subagents do not need it; they run `atomic code … --json` directly.

@@ -1,87 +1,100 @@
 # Commands
 
-Commands are explicit actions you invoke with a slash. They never auto-fire — you reach for them on purpose.
+
+Atomic adds these slash commands to Claude Code, OMP, and Codex. None runs on its own; pick one by the moment you are in. For how they fit together, see [Plan, build, ship](/reference/workflow). The `atomic` CLI has its own table [at the bottom](#the-atomic-binary).
 
 
-## Planning
-
-| Command | What it does |
-|---------|-------------|
-| `/atomic-plan` | Produce a spec for the work ahead. Small tasks get an inline checkpoint table; larger work gets a design doc and a derived spec. Nothing is implemented until you approve. |
-| `/gather-evidence` | Chase a hunch through primary sources before sinking a planning session into it. Pulls evidence from context7, official docs, source code, ast-grep, and run-it experiments. Returns `SUPPORTED` / `UNSUPPORTED` / `MIXED` / `INCONCLUSIVE` with cited evidence trail. Hearsay (blog posts, forum opinions) cannot produce `SUPPORTED`. |
-| `/pressure-test` | Challenge a design decision before committing to it. Asks hard questions, surfaces contradictions, and forces fuzzy maybes into yes or no. Pairs well with `/atomic-plan` as a pre-approval gate. |
-| `/challenge-swarm` | Attack a written design, spec, or proposal from 3-6 isolated expert lenses running in parallel. Profiles the artifact first (who can reach it, whose data, what being wrong costs) and seats lenses from a ~30-lens catalog — engineering, data/ML, business, finance, communication, delivery — only where a cited stake exists; a reflexive pick with no stake is benched out loud. Reports a contradiction map: where the lenses conflict, where they independently agree, and what they all assumed without checking. Post-design gate before implementation. |
+## I want to... type this
 
 
-## Implementation
-
-| Command | What it does |
-|---------|-------------|
-| `/autopilot` | Plan, implement, and ship a task or issue. Decide without routine prompts, consult a read-only strategist when stuck, and default to a PR. Merge only on request. |
-| `/implement` | Implement a task or spec. A straightforward known-cause fix needs no spec. Work directly or delegate, review each checkpoint independently, and commit on PASS. |
+### Start a project
 
 
-## Shipping
-
-Ask to commit, push, open a PR, squash, or merge. `atomic-git-discipline` supplies the safeguards and message format.
-
-
-## Code review
-
-| Command | What it does |
-|---------|-------------|
-| `/review-branch` | One-shot code review of the current branch against base. No orchestration loop, no spec required. Reviews a diff; for code nobody is changing, see `/deslop` under Maintenance. |
-| `/documentation` | Index project documentation or walk affected pages with the user. `/implement` uses the scan and task diff to maintain affected pages before final review. |
+| I want to... | Type |
+|--------------|------|
+| Check the steering file, wiki, and state folders, and add what is missing | `/setup-wiki` |
+| Know what to do next | `/atomic-help` (add `tour` for a walkthrough) |
 
 
-## Project setup
-
-| Command | What it does |
-|---------|-------------|
-| `/setup-wiki` | Check the project steering file, wiki, and state directories. Propose only missing setup and preserve existing content. |
-| `/refresh-wiki` | Manually update a repository's `docs/wiki/` pages, source links, and path-scoped steering. Use `atomic-wiki` for realm capture buckets. |
+### Plan
 
 
-## Maintenance
-
-| Command | What it does |
-|---------|-------------|
-| `/deslop` | Audit the current change, a PR, or an explicitly selected path or repo. Apply safe, behavior-preserving fixes only when asked. |
-| `/cleanup` | Remove selected temporary files, artifacts, or worktrees. Defaults to the session and current worktree; broader local or remote scans are opt-in. |
-| `/follow-up` | Record an item in the resolved tracker or ledger. Use `/follow-up review` to triage stale ledger entries. |
-| `/retro [focus]` | Review this session and propose improvements for approval. Past sessions and checks of earlier decisions are opt-in. See [Retro](/reference/retro). |
+| I want to... | Type |
+|--------------|------|
+| Turn a task into a spec I approve before anything is built | `/atomic-plan add a discount code to checkout` |
+| Check a claim against primary sources (`SUPPORTED`, `UNSUPPORTED`, `MIXED`, or `INCONCLUSIVE`, with citations) | `/gather-evidence does the cart keep totals in integer cents?` |
+| Have a decision questioned before I commit to it | `/pressure-test apply SPRING10 after rounding each line` |
+| Have several independent expert reviewers attack a written plan | `/challenge-swarm @docs/design/discount-codes.md` |
 
 
-## Utilities
-
-| Command | What it does |
-|---------|-------------|
-| `/atomic-help` | Recommends one next action or asks a clarifying question. Use `/atomic-help tour` for a walkthrough. |
-| `/with-subagents [model] [instructions]` | Delegate a request to subagents. Example: `/with-subagents task agents, review the open worktrees`. |
-| `/report-issue` | File a bug, enhancement, or question in the resolved issue tracker or local ledger. |
-| `/report-issue-with-atomic` | Open a GitHub issue against the atomic-claude repo itself. |
+### Build
 
 
+| I want to... | Type |
+|--------------|------|
+| Build a task or an approved spec, with each checkpoint reviewed independently (small fixes with a known cause too) | `/implement` |
+| Plan, build, and ship a task or issue without routine prompts. Opens a PR by default and merges only on request | `/autopilot 12` |
+| Hand a request to subagents, for example `/with-subagents write the tests for shop/discounts.py and update the docs` | `/with-subagents [model] [instructions]` |
 
-## Binary subcommands
 
-`atomic` verbs are not slash commands, so the harness never lists them in the slash menu. Each family self-describes: `atomic <family> --help` prints every verb with its flags, and `atomic <family> <verb> --help` prints one verb's contract. That output is the source of truth, which is why this page points at it rather than copying it.
+### Ship
 
-| Family | What it covers | Reference |
-|--------|----------------|-----------|
-| `atomic install` · `atomic harness` | Enroll a harness instance and converge it. `atomic harness list\|status\|enroll\|adopt\|repair\|diff\|recover\|uninstall` covers the target lifecycle; `atomic harness rules status\|sync` covers per-target rule delivery. Enrollment is explicit — discovery never enrolls. | [Install](/guides/install) |
-| `atomic config` | Read and write `~/.atomic/config.toml`. `atomic config agents --harness claude\|omp\|codex\|all` sets per-agent model and effort for each harness, then converges every enrolled harness it edited. | [Agents](/reference/agents#model-and-effort) |
-| `atomic state` | Manage this repository's state root, `.atomic` by default. `atomic state adopt [--dir\|--clear]` selects a root on the harness-neutral resolution ladder; `atomic state migrate` moves Atomic's state out of legacy `.claude` (into `.atomic` by default) and stages the tracked renames. | [Concepts](/reference/concepts#state-root-resolution-order) |
-| `atomic workflow` | `atomic workflow resolve [--json]` prints the resolved source-control, issue-tracker, and worktree preferences for this directory; `atomic workflow set <key> <value> [--level profile\|realm\|repo]` writes one preference line. | [Concepts](/reference/concepts#workflow-preferences) |
-| `atomic code` | Build and query the symbol graph — where a symbol is defined, what calls it, what breaks if it changes. Also serves the graph over MCP. | [Code intelligence](/reference/code-intel) |
-| `atomic wiki` | Scan and maintain the cross-repo wiki, and register capture buckets whose docs it indexes. | [Wiki workflow](/reference/realm-wiki) |
-| `atomic realm` | Publish, receive, review, and link selected realm paths without sharing member repositories. Verbs: `share`, `sync`, `join`, `link`, `status`, `unlink`. | [CLI contract](/reference/realm-wiki#realm-sharing-cli) · [Sharing guide](/guides/realm-sharing) |
-| `atomic bus` | Message between concurrent agent sessions over named rooms, and operate a room from outside it. | [Bus](/reference/bus) |
-| `atomic repl` | Drive a named Python or Node interpreter session that survives across separate Bash calls. | [REPL](/reference/repl) |
-| `atomic retro` | `atomic retro extract` exports numbered session history for optional cross-session review. | [Retro](/reference/retro) |
-| `atomic docs` | `atomic docs index` rebuilds the `<bucket-docs>` listing in a directory's `index.md` from its files' frontmatter; `--check` fails CI when it lags. | [Docs index](/reference/docs-index) |
-| `atomic serve` | Serve the wiki and code graph as a browsable site. Read-only, localhost by default. | [Serve](/reference/serve) |
-| `atomic scratchpad` | Create, look up, list, and archive slug-keyed work bundles — the shared shape behind every implement-loop scratchpad. | [Conventions](/reference/conventions) |
-| `atomic doctor` · `validate` · `update` · `migrate` | Check the install and every enrolled target (26 categories), lint spec / config / bundle / artifact citations / canonical-corpus projections, self-update against a verified checksum and reconverge enrolled targets, apply versioned migrations. | [Install](/guides/install) |
 
-Run `atomic --help` for the full family list.
+To commit, push, open a PR, squash, or merge, just ask in plain words.
+
+| I want to... | Type |
+|--------------|------|
+| Review the current branch against its base in one pass | `/review-branch` |
+| Find the docs a change affects and update them | `/documentation` |
+| Audit code for needless complexity and dead code (safe fixes only when asked) | `/deslop` |
+| Remove temporary files, artifacts, or worktrees (defaults to this session) | `/cleanup` |
+
+
+### Look back
+
+
+| I want to... | Type |
+|--------------|------|
+| Review this session and get proposed improvements. See [Retros](/reference/retro) | `/retro [focus]` |
+| Record work I am deferring, or triage old entries | `/follow-up cap SPRING10 at one use per customer` (`/follow-up review` for old ones) |
+| File a bug or idea in my issue tracker | `/report-issue refund email shows the order total` |
+| File an issue against Atomic itself on GitHub | `/report-issue-with-atomic` |
+
+
+### Wikis
+
+
+| I want to... | Type |
+|--------------|------|
+| Regenerate the repo's `docs/wiki/` pages from its source | `/refresh-wiki` |
+
+
+### Get help
+
+
+| I want to... | Type |
+|--------------|------|
+| One recommended next action | `/atomic-help` |
+| A walkthrough of Atomic | `/atomic-help tour` |
+
+
+## The atomic binary
+
+
+The `atomic` CLI installs Atomic, builds indexes, and serves the browser view. Run `atomic <family> --help` to list a family's verbs, and `atomic <family> <verb> --help` for one verb. Run `atomic --help` for every family.
+
+| Family | Use it to | Read more |
+|--------|-----------|-----------|
+| `install`, `harness` | Install Atomic into a harness and manage that install | [Install](/guides/install) |
+| `config` | Read and write `~/.atomic/config.toml`. `atomic config agents` sets per-agent model and effort | [Agents](/reference/agents#model-and-effort) |
+| `state` | Choose or migrate where repo state lives | [Concepts](/reference/concepts#state-root-resolution-order) |
+| `workflow` | Show or set source-control, issue-tracker, and worktree preferences | [Concepts](/reference/concepts#workflow-preferences) |
+| `code` | Search the code graph: definitions, callers, blast radius. Also serves it over MCP | [Code intel](/reference/code-intel) |
+| `wiki`, `realm` | Scan the realm, register buckets, and share selected paths with teammates | [Wiki realm](/reference/realm-wiki) · [Sharing guide](/guides/realm-sharing) |
+| `bus` | Message between agent sessions running at the same time | [Message bus](/reference/bus) |
+| `repl` | Keep a Python or Node interpreter alive across calls | [REPL](/reference/repl) |
+| `retro` | Export session history for `/retro` | [Retros](/reference/retro) |
+| `docs` | Rebuild `index.md` listings from file frontmatter. `--check` fails CI when stale | [Index a docs folder](/reference/docs-index) |
+| `serve` | Browse the wiki and code graph in your browser | [Server](/reference/serve) |
+| `scratchpad` | Create, list, and archive task scratchpads | [Conventions](/reference/conventions) |
+| `doctor`, `validate`, `update`, `migrate` | Check the install (25 checks), lint artifacts, update the binary, apply migrations | [Install](/guides/install) |

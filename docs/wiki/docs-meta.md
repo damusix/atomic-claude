@@ -76,7 +76,41 @@ Matching is LLM judgment inside the current turn. No Go code parses the surfaces
 
 Scan scope is fixed: [`docs/`](..), `doc/`, `documentation/`, `wiki/`, `ADR/`, `adr/`, `decisions/`, plus [`README.md`](../../README.md) at the repo root only. A doc tree outside that list is invisible to `atomic docs scan`, though `[scan] ignore` globs in `<state-root>/atomic.toml` ([`.atomic/atomic.toml`](../../.atomic/atomic.toml) by default), or a legacy `.signalsignore`, can still exclude paths inside it.
 
+### `atomic docs index`
+
+
+`atomic docs index [--check] <dir>...` rebuilds the `<bucket-docs>` region of each `<dir>/index.md` from the frontmatter beside it (`wiki.IndexDir`). The public page is [`docs/reference/docs-index.md`](../reference/docs-index.md); the rules it no longer spells out:
+
+| Rule | Contract |
+|------|----------|
+| Multiple directories | Each is processed even when an earlier one fails; the highest exit code wins |
+| Exit codes | Write mode: 0 indexed, 1 a directory failed (missing, unreadable, unpaired `<bucket-docs>` tag), 2 usage error. `--check`: 0 fresh, 1 stale, 2 a directory failed or usage error |
+| Arguments | A directory starting with `-` needs `--` first; a flag or `--` after a directory is a usage error |
+| Missing region | An `index.md` without the region gets one appended; a missing `index.md` is created holding only the region |
+| Output | Write mode prints `<dir>: N indexed, M unindexed`. `--check` prints `STALE <dir>/index.md` per stale directory, nothing for fresh, writes nothing |
+| `title` | Link text; falls back to the first H1 outside a fence, then the filename stem |
+| `description` | Cut at the last whole word past 120 characters and ends in `…`; falls back to the first prose line of 15 or more letters; otherwise link-only |
+| `tags` | ` · tags: a, b` suffix from a YAML string list or one string; other shapes ignored |
+| Unindexed | A file with none of `title`, `type`, `description`, `tags`, `status`, `created` is listed under `### Unindexed`. `index.md` is never listed |
+| Subdirectories | A subdirectory beside a matching `<slug>.md` collapses into that entry (router); one without it is an orphan subtree, counted unindexed. Only the named directories are indexed, one level each |
+| Order and dot names | Plain path order; dot-prefixed files and folders are listed (a dot folder as an orphan subtree). Buckets instead sort a leading number numerically and omit dot names |
+
+Never point it at a registered bucket or a folder inside one: `atomic wiki scan` and `atomic wiki bucket index` rebuild those under the bucket rules, so the two overwrite each other and `--check` reports the folder `STALE`.
+
+### Repo conventions
+
+
+Contributor rules that once sat on the public conventions page, kept here for agents working in this repo:
+
+- Atomic reply style applies to Claude's terminal replies, not to source files, comments, or documentation.
+- A project's `CLAUDE.md` holds only context specific to that codebase, with no general advice or duplicated tool lists.
+- No AI bylines in commit messages or PR descriptions.
+- Tests verify intent, not behavior: a test that still passes when the business logic changes is wrong.
+- `tmp/` holds throwaway experiments and ad-hoc scripts, never checked-in work.
+- `/implement` offers a worktree for significant work on a clean tree and stays in place when the tree is dirty or already isolated.
+
 ### A frontmatter contract for design and spec files
+
 
 [`docs/spec/doc-frontmatter.md`](../spec/doc-frontmatter.md) defines how design and spec files declare family membership and shipped state.
 

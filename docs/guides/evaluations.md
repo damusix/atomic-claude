@@ -1,29 +1,13 @@
 # Evaluations
 
-Try Atomic Claude in an isolated Docker container before installing it on your machine. The container builds `atomic` from source, lays the bundle into a persistent `~/.claude`, and drops you into Claude Code with a workspace that survives container removal.
 
-**Prerequisite:** Docker + docker compose v2.
+Try Atomic in an isolated Docker container before installing it on your machine. The container runs Claude Code with Atomic installed, and your work and login survive when the container is removed.
 
-
-## For contributors
-
-If you are working in this repo:
-
-```bash
-make docker-build    # build the image (once)
-make docker-up       # start Claude Code in the container
-```
-
-For a raw shell without the Claude TUI (useful for fast iteration):
-
-```bash
-make docker-shell
-```
+You need Docker with docker compose v2.
 
 
-## For everyone else
+## Try Atomic in Docker
 
-If you want to evaluate atomic-claude on your own project without cloning this repo:
 
 ```bash
 atomic docker init
@@ -32,44 +16,65 @@ docker compose build
 docker compose run --rm atomic-eval
 ```
 
-`atomic docker init` writes a self-contained Docker setup into `./atomic-docker/` (override with `--target`). Drop your project files into `atomic-docker/tmp/workspace/` or symlink your repo into it.
+`atomic docker init` writes a self-contained setup into `./atomic-docker/`. Use `--target <dir>` to write it elsewhere and `--force` to overwrite existing files. The image installs Atomic with the official install script.
 
-To evaluate the code-intelligence engine, drop a project into the workspace, then inside the container run `atomic code index` followed by `atomic code explore "<question about the codebase>"`. The response shows the symbols, files, and call relationships resolved from the real graph rather than from grep, which is the clearest way to see what the engine adds.
+On first launch Claude Code shows a URL and a code. Open the URL in your host browser and paste the code. The login is saved and later launches skip it.
 
 
-## How volumes work
+## Add your project
 
-Two directories under `tmp/` are mounted into the container:
+
+Put your project in `atomic-docker/tmp/workspace/`, or symlink your repo into it. That folder is `/workspace` inside the container.
 
 | Host path | Container path | What lives here |
-|-----------|---------------|----------------|
+|---|---|---|
 | `tmp/workspace/` | `/workspace` | Your project. Persists across runs. |
-| `tmp/claude-home/` | `/home/atomic/.claude` | Claude config, auth tokens, memory. Persists `claude login` across runs. |
-
-Both are gitignored. The `.gitkeep` placeholders keep them in the repo so the mounts work on a fresh clone.
+| `tmp/claude-home/` | `/home/atomic/.claude` | Claude config, login, and memory. Persists across runs. |
 
 
-## First-run authentication
-
-On first launch, Claude Code prompts you to authenticate. It shows a URL and a code — open the URL in your host browser and paste the code. Auth tokens are saved in `tmp/claude-home/` and persist. Subsequent launches skip the prompt.
+## Try code intelligence
 
 
-## Linux UID note
-
-Bind mounts use the host UID. If files end up root-owned on Linux, rebuild with your UID:
+Inside the container, in the workspace:
 
 ```bash
-make docker-build HOST_UID=$(id -u)
+atomic code index
+atomic code explore "<question about the codebase>"
 ```
 
-Mac and Windows Docker Desktop handle this transparently.
+The answer lists symbols, files, and call relationships from the [code graph](/reference/concepts#code-graph) instead of from grep, which is the clearest way to see what it adds.
+
+
+## Fix root-owned files on Linux
+
+
+Bind mounts use the host user ID. If files end up owned by root, rebuild with your ID:
+
+```bash
+HOST_UID=$(id -u) docker compose build
+```
+
+Docker Desktop on Mac and Windows handles this for you.
 
 
 ## Reset
 
-To wipe everything and start fresh:
+
+To wipe the workspace and login and start fresh, run this from `atomic-docker/`:
 
 ```bash
 rm -rf tmp/claude-home/* tmp/claude-home/.[!.]* tmp/workspace/* tmp/workspace/.[!.]*
 touch tmp/claude-home/.gitkeep tmp/workspace/.gitkeep
 ```
+
+
+## For contributors
+
+
+In a clone of the Atomic repo, the root `Makefile` runs the same environment with the checkout's Dockerfile:
+
+| Command | Does |
+|---|---|
+| `make docker-build` | Build the image once. Add `HOST_UID=$(id -u)` on Linux. |
+| `make docker-up` | Start Claude Code in the container. |
+| `make docker-shell` | Open a plain bash shell, for fast iteration. |

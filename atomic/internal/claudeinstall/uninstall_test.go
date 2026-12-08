@@ -310,7 +310,7 @@ func TestGenerateUninstallPrompt_KeyStructure(t *testing.T) {
 	prompt := claudeinstall.GenerateUninstallPrompt(targetDir, targetDir, plan)
 
 	requiredPhrases := []string{
-		"## Atomic Claude Uninstall",
+		"## Atomic Uninstall",
 		"### Plan",
 		"### Instructions",
 		".atomic",

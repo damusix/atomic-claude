@@ -453,7 +453,7 @@ Path: `~/.atomic/backups/<ISO-timestamp>/<relative-path>`
 
 
 ```
-Atomic Claude install summary
+Atomic install summary
 
 Installed (4):
   ✓ agents/atomic-builder.md

@@ -6,4 +6,9 @@ ignore = [
     # vendor/ only: the vanilla JS beside it is this repo's own.
     "atomic/internal/serve/frontend/public/vendor/**",
     "scripts/code-eval/fixtures/**",
+    # The Acme example is a fixture for the docs, not this repo's code.
+    "examples/**",
 ]
+
+[scan]
+ignore = ["examples/**"]

@@ -1,315 +1,329 @@
-<script setup>
-import SessionPlayer from '../../.vitepress/theme/SessionPlayer.vue'
-import { FLOW } from '../../.vitepress/theme/flow-script'
-</script>
-
-# Concepts
+# How Atomic fits together
 
 
-The ideas behind Atomic Claude and why each exists. Usage detail lives on the reference pages linked from each section.
-
-The broader idea is *loop engineering*: build the system that finds work, hands it to the agent, checks the result, and records state, instead of prompting by hand. Each concept below is one part of that loop.
-
-
-## How it flows
-
-
-A real session, adding a Stripe webhook endpoint to a NestJS app. Play it, or jump between steps:
-
-<SessionPlayer :session="FLOW" />
-
-Each tab is one concept below.
-
-
-## The atomic binary
-
-
-`atomic` is a standalone Go binary and the deterministic layer under everything else. The model is good at judgment and bad at reproducibly scanning a tree, computing a checksum, or managing a scheduled job, so code does those and hands Claude facts it can trust.
-
-| Verb family | What it does |
-|-------------|--------------|
-| `atomic signals scan` | Walks the filesystem (tree, manifests, languages, lockfiles) into a reproducible facts file that grounds every inference about the repo |
-| `atomic code` | Builds and queries the symbol graph |
-| `atomic wiki` | Scaffolds repo and realm wikis, scans realms, and checks membership drift |
-| `atomic repo init`, `atomic template <name>` | Creates the harness layout once, idempotently; emits the fill-in skeleton for each workflow document so structure is copied, never reconstructed from memory |
-| `atomic install`, `atomic harness` | Installs into every installed harness (`--harness` narrows) and converges its native surface; `list\|status\|enroll\|adopt\|repair\|diff\|uninstall` is the target lifecycle, `rules status\|sync` the rule surface |
-| `atomic state adopt`, `atomic state migrate` | Selects this repository's state root on the harness-neutral ladder; moves Atomic's state out of legacy `.claude` into it |
-| `atomic workflow resolve`, `atomic workflow set` | Prints the resolved source-control, issue-tracker, and worktree preferences; writes one preference line at the profile, realm, or repo level |
-| `atomic update`, `doctor`, `validate` | Swaps the binary against a verified checksum, reconverges enrolled targets; checks the install and every target |
-| `atomic config`, `followups`, `profile` | User config, per-agent model and effort overrides, follow-up entries, the user profile |
-
-Everything below is produced by this binary or grounded by what it produces. `atomic --help` lists the full surface.
-
-
-## Harnesses, steering, and state paths
-
-
-Atomic ships one set of commands, agents, skills, and rules. Each harness adapter installs them in that harness's native format. A bare `atomic install` detects existing Claude, OMP, and Codex roots and prints a `detected:` line. If none exist, it selects Claude. Use `--harness` to select one explicitly. `atomic harness list` only reports targets; it does not enroll them. The ledger at `~/.atomic/install/ledger.json` records ownership. See the [harness lifecycle reference](./harness-lifecycle.md) for selection and the [upgrade guides](/guides/upgrades/) for existing installations.
-
-| Harness | Global steering | Native artifacts | Rules |
-|---------|-----------------|------------------|-------|
-| **Claude Code** | Direct rendered `~/.claude/CLAUDE.md` block (no user-level `AGENTS.md`) | agents, commands, skills, output styles, unconditional rules | scoped rules `partial`: Claude Code `2.1.322` loads a `paths:` rule for an `@`-mentioned matching file |
-| **OMP** | Profile `AGENTS.md` (Atomic steering with its `@` imports + output-style body) | the discovered extension module, commands, skills, and agent files at the profile agent root, with agent delivery `unsupported`; the corpus store at `~/.atomic/packages/omp/atomic` (commands, skills, rule bodies) is `unsupported` on the tested version | cards published as `.omp/rules/atomic-wiki-<domain>.md` symlinks to the state-root cards (a generated copy when the state root lies outside the repository), which OMP `18.18.3` lists with their description and globs |
-| **Codex** | Managed block in `$CODEX_HOME/AGENTS.md` (Atomic steering without its `@` lines + output-style body; Codex leaves a user's own `@` lines literal) | registered plugin package whose skills Codex lists; TOML agents in `$CODEX_HOME/agents/`; commands are `unsupported` | wiki cards `partial` (edits only): a `PreToolUse` member on `apply_patch` delivers the cards matching the edited files once per session, after you trust it in `/hooks`; shipped path-scoped rules are `unsupported`; doctor reports the `hooks.json` trust states, and once trusted the session context reaches the session at startup |
-
-Each harness receives the same orientation and [workflow preferences](#workflow-preferences) from `atomic hooks session-start`. Claude runs it as a session-start hook, OMP through its generated extension, and Codex through a hook you must trust in `/hooks`. See the [harness lifecycle reference](./harness-lifecycle.md) for hook registration and trust.
-
-Repository and nested-realm steering is a **loader pair** by default: authored guidance in `AGENTS.md` plus an adjacent thin `CLAUDE.md` whose managed block is `@AGENTS.md`. The `[steering] claude` key ([`atomic-toml`](/reference/atomic-toml)) changes the shape: `agents-md` writes `AGENTS.md` alone, and `claude-md` writes `CLAUDE.md` alone with no `AGENTS.md`. The wiki pipeline, doctor, and guidance migration all follow it. Under another harness the same `AGENTS.md` guidance is delivered natively. The capability record behind each projection is versioned in [`docs/research/harness-capability-matrix.md`](../research/harness-capability-matrix.md); a missing capability row is reported `unsupported`, never assumed.
-
-Per-user state (config, profile, wikis registry, install ledger, backups) lives at `~/.atomic/`. Repo-local state lives in the repository's **state root**, `.atomic/` by default. The state root holds the code index (`.atomic-index/atomic.db`), `atomic.toml`, the scratchpad bundles (`.scratchpad/`), `project/` (follow-ups and `doc-surfaces.md`), the wiki pointer cards (`rules/wiki/`), the repo's [workflow preferences](#workflow-preferences) (`workflow-preferences.md`), and its own `.gitignore`. `atomic where --json` prints the resolved root as `state_root`.
-
-
-### State-root resolution order
-
-
-The state root resolves through a **harness-neutral ladder**, so one repo resolves the same root whatever harness runs it. The first rung that answers wins:
-
-| Rung | Source | Notes |
-|------|--------|-------|
-| 1 | `ATOMIC_STATE_DIR` | process-only override, never persisted |
-| 2 | `~/.atomic/<project-key>/state-location.json` | the per-clone selection `atomic state adopt --dir <path>` persists, shared by every worktree; `--clear` removes it |
-| 3 | a populated state folder | see the list below |
-| 4 | `state.dir` in `~/.atomic/config.toml` | a repository-relative path of one or more safe segments, such as `.config/atomic`, set once for the user |
-| 5 | `.atomic` | the default |
-
-Rung 3 looks at the folders that already hold state:
-
-- When the destination (`state.dir`, else `.atomic`) holds state, it wins, and a one-time warning names any other populated folder as leftover.
-- Otherwise a single other populated folder, such as legacy `.claude`, answers in place with no warning.
-- Two or more such folders stop with an ambiguity error that asks for `atomic state adopt`.
-
-`atomic state migrate` moves Atomic's state out of legacy `.claude` and stages the tracked renames. Its destination is the selection record, else `state.dir`, else `.atomic`; it never uses `ATOMIC_STATE_DIR`. It does not move the code index: it deletes the legacy one, and the next `atomic code index` builds a fresh one ([where the index lives](/reference/code-intel#where-the-index-lives)). `atomic repo init` and `atomic update` run that migration once on their own. No rung reads a harness variable, and `atomic where` reports cwd's four orientation axes (repo root, repo-scope wiki, realm scope, and code-index scope), not which rung answered. Where worktrees go depends on the harness; see [worktrees](#worktrees).
-
-
-## Code intelligence
-
-
-`atomic code index` parses source with tree-sitter into a symbol graph at `.atomic/.atomic-index/atomic.db`: what calls what, what imports what, where each symbol is defined, across 31 languages with no compiler or language server. Claude queries the graph instead of grepping for structure, and the implementation agents check blast radius before editing. The index is optional; every consumer falls back to `sg` and `grep` without it.
-
-| Verb | Answers |
-|------|---------|
-| `atomic code explore "<question>"` | Start here: a one-shot digest of the relevant symbols, files, and how they relate |
-| `atomic code callers <symbol>` / `callees <symbol>` | What calls it, what it calls |
-| `atomic code impact <symbol>` | The blast radius of changing it |
-| `atomic code sync` | Refresh an existing index on request |
-| `atomic code mcp` | Expose the graph to an interactive session as MCP tools |
-
-Full verb list and lifecycle: [code-intel reference](/reference/code-intel), [MCP guide](/guides/code-intel-mcp).
-
-
-## Wikis
-
-
-Use `/refresh-wiki` to generate a repository's pages from its source. Use capture buckets and their indexes to organize material across a realm.
-
-| Scope | Root | Maps | Steered by |
-|-------|------|------|------------|
-| **repo** | `docs/wiki/` inside the repository | one project: framework, commands, domain map | `docs/wiki/AGENTS.md` (+ `CLAUDE.md` loader) |
-| **realm** | the realm itself; entry point `<root>/index.md` | member repo links, capture buckets, and authored material | realm-root guidance, with team and private guidance separate in a shared realm |
-
-The realm index links to member repos and the wiki pages that already exist.
-
-
-### Repo scope
-
-
-Use `/refresh-wiki` to update the pages that explain the repo. Implementation uses a scratch scan and task diff to update affected documentation before accepting the baseline.
-
-| File | Content | Loaded |
-|------|---------|--------|
-| `docs/wiki/scan.md` | deterministic facts: tree, manifests, languages (written by `atomic signals scan`, a name kept from before the two scopes were unified) | on demand by the inferrer, never `@`-ref'd |
-| `docs/wiki/index.md` | inferred meaning: framework, commands, domain map, links to per-domain pages | every session, before Claude reads your code |
-
-On a monorepo or unconventional layout inference guesses wrong. `docs/wiki/AGENTS.md` is the correction (a thin `CLAUDE.md` beside it carries the `@AGENTS.md` import for Claude Code): the harness loads a directory's steering whenever it reads a file there, which is exactly when the inferrer is working. Write "treat `src/billing/` and `src/payments/` as one domain" and it wins over the scan. See [repo wiki](/reference/repo-wiki).
-
-
-### Realm scope
-
-
-The realm itself is the wiki. Its local `index.md` links to repositories and capture buckets. The path is registered in `~/.atomic/wikis.md`, which supplies the `<wikis>` block in the harness's global instructions.
-
-The root index stays local. `atomic realm share` lets you select individual paths for teammates; `atomic realm sync` exchanges edits to those paths. See the [realm-sharing guide](/guides/realm-sharing).
-
-| Verb | Does |
-|------|------|
-| `atomic wiki scan` | Scan realm membership and rebuild eligible bucket indexes |
-| `atomic wiki bucket add <name>` | Register a folder of loose material (research items with their raw material, notes, ticket exports); the scan keeps an index in every folder |
-| `atomic wiki stale` | Report repos added, removed, or reclassified since the last scan |
-| `atomic serve` | Browse the realm as a navigable graph in the browser |
-
-In an independent realm, root `AGENTS.md` carries realm-wide steering (with a thin `CLAUDE.md` loader for Claude Code). A shared realm keeps team instructions separate from local steering.
-
-
-### Scope resolution
-
-
-A directory declares itself with `scope = "repo"` or `scope = "realm"` at the top of `.atomic/atomic.toml` (`atomic repo init` writes the former, `atomic wiki scan` the latter, `atomic wiki init --scope <s>` either). A marker answers discovery on its own; without one, atomic falls back to git for a repo root and to the wiki registry (`~/.atomic/wikis.md`) for a realm root:
+An AI coding tool (Claude Code, Oh My Pi, or Codex; this site calls it a *harness*) does the coding. Atomic is an add-on to it: slash commands that run a plan, build, review, and ship workflow; skills and agents the tool uses along the way; and a program, `atomic`, that gathers facts about your code, such as a wiki and a code graph, so the tool looks things up instead of guessing. This page is the map of the pieces, then a glossary of every word Atomic invents.
 
 ```mermaid
 flowchart TD
-    accTitle: How atomic resolves a repo root and a realm root
-    accDescr: A scope marker answers first. Without one, discovery falls back to git detection for a repo root and the wikis registry for a realm root.
-    %% source: atomic/internal/repoctx, atomic/internal/where
-    %% claim: a marker answers discovery; git and the wikis registry are the fallbacks
-    Dir["a directory"] --> Marker{"nearest<br/>.atomic/atomic.toml"}
-    Marker -- "scope = repo" --> Repo["repo root"]
-    Marker -- "scope = realm" --> Realm["realm root"]
-    Marker -- absent --> FallRepo["git rev-parse<br/>--show-toplevel"]
-    Marker -- absent --> FallRealm["the wikis registry"]
-    FallRepo --> Repo
-    FallRealm --> Realm
+    You(["You"]) -->|"requests, slash commands"| Tool["AI coding tool<br/>(harness)"]
+    Tool -->|"loads"| Kit["Atomic commands,<br/>skills, agents"]
+    Kit -->|"runs"| Bin["atomic program"]
+    Bin -->|"writes"| Repo["Repo wiki<br/>docs/wiki/"]
+    Bin -->|"builds"| Graph["Code graph"]
+    Bin -->|"writes"| Realm["Realm index<br/>index.md"]
+    Realm -->|"lists"| Repo
+    Realm -->|"lists"| Bucket["Buckets<br/>research/"]
 ```
 
-Without a scope marker, the registry locates the realm. The root `index.md` locates member data for both registered and marked realms. `atomic where` reports which mechanism answered each axis.
-
-See the [knowledge base guide](/guides/knowledge-base) and [realm wiki](/reference/realm-wiki).
+The tool reads the repo wiki and the realm index at the start of a session and queries the code graph while it works. `atomic serve` shows you the same wiki, graph, and search in a browser, and `atomic bus` lets two sessions pass messages. The [glossary](#glossary) defines each box.
 
 
-## Output style
+## Commands, skills, and agents
 
 
-Claude's default voice opens with "Sure! I'd be happy to help," hedges, and narrates what it is about to do; across a session that filler buries the answer. Atomic's output style strips it and uses tables, trees, and ASCII flows where structure carries meaning. Security warnings and irreversible-action confirmations revert to full prose. The most optional part of Atomic Claude; see [output style](/reference/output-style).
+These are the three kinds of file Atomic copies into your coding tool.
+
+| | You start it by | Role | Example |
+|---|-----------------|------|---------|
+| [Command](/reference/commands) | Typing a slash | A workflow you choose to run | `/atomic-plan`, `/implement` |
+| [Skill](/reference/skills) | Nothing; it loads when your request matches | A habit that applies on its own | "Fix this bug" loads `atomic-debug` |
+| [Agent](/reference/agents) | A command or skill dispatches it | A worker with its own fresh context and one job | `atomic-reviewer` |
+
+Commands load skills and dispatch agents. You rarely call agents yourself.
 
 
-## Planning
+## Glossary
 
 
-`/atomic-plan` gauges a task's size. Small tasks get an inline spec; full plans keep decisions in a design and put the implementation spec in the task scratchpad. Nothing reaches implementation without your approval:
+### harness
 
-```mermaid
-flowchart TD
-    accTitle: What planning produces for a task
-    accDescr: A triviality gate splits trivial work, which gets an inline spec, from non-trivial work, which gets a design doc and then a spec. Two optional gates feed the plan. You approve before any code is written.
-    %% source: context/commands/atomic-plan.md
-    %% claim: the triviality gate is what decides whether a design doc exists at all
-    Task["a task"] --> Gate{"/atomic-plan<br/>gauges size"}
-    Ev["/gather-evidence"] -.->|"settle a hunch first"| Gate
-    Gate -- trivial --> Inline["inline spec"]
-    Gate -- non-trivial --> Design["design doc<br/>docs/design/"]
-    PT["/pressure-test"] -.->|"find weak assumptions"| Design
-    Design --> Spec["disposable SPEC.md<br/>task scratchpad"]
-    Inline --> Approve{"you approve"}
-    Spec --> Approve
-    Approve --> Impl["implementation"]
+
+The AI coding tool Atomic adds to: Claude Code, Oh My Pi (OMP), or Codex. Each gets the same commands, skills, and agents in its own native format.
+
+```text
+Claude Code   ~/.claude
+OMP           ~/.omp/agent
+Codex         ~/.codex
 ```
 
-| Piece | Job |
-|-------|-----|
-| `/gather-evidence` | Chase a hunch ("does this library support that") against primary sources and return a verdict before a session is designed around it |
-| `/pressure-test` | Attack a design's assumptions to find the weak ones before they reach a spec |
-| design doc, `docs/design/` | The thinking space: concepts, approaches weighed, assumptions, the why. Trivial tasks skip it |
-| business page, `docs/business/<domain>.md` | Rules and invariants a human stated. The design links to them; an agent never adds a rule it inferred |
-| spec, scratchpad `SPEC.md` | The disposable contract subagents build from: checkpoints, success criteria, and proof. An inline spec stays in the conversation. |
+These are the default folders where each tool keeps its files. See [harness lifecycle](/reference/harness-lifecycle).
 
-Keep a full spec through implementation and review, then discard it after acceptance. Record lasting decisions in the design. Existing tracked specs remain in place and their bodies describe the current contract; a dated change log records changes and why they were made.
+### enroll
 
 
-## Implementation
+To tell Atomic to manage one harness. `atomic install` or `atomic harness enroll` records every file Atomic wrote there, so updates and removal touch only Atomic's files. Looking at a harness never enrolls it.
 
-
-`/implement` works directly or delegates a checkpoint. An independent reviewer checks the result before it can commit:
-
-```mermaid
-flowchart LR
-    accTitle: What carries state between fresh-context subagent runs
-    accDescr: Only the orchestrator writes the scratchpad files. The implementer and reviewer read the brief and the spec and report back to the orchestrator. Deferred findings are promoted to committed follow-ups.
-    %% source: context/commands/implement.md
-    %% claim: only the orchestrator writes the scratchpad; subagents read the brief and report back
-    Orch["orchestrator"] -->|"writes BRIEF · STATE · FOLLOWUPS"| Scratch[("scratchpad")]
-    Scratch -->|"BRIEF + spec, read-only"| Impl["implementer<br/>fresh context"]
-    Scratch -->|"BRIEF + spec, read-only"| Rev["reviewer<br/>fresh context"]
-    Impl -->|"report"| Orch
-    Rev -->|"verdict + findings"| Orch
-    Scratch -.->|"defer"| FU["project follow-up<br/>committed, durable"]
+```text
+$ atomic harness list
+claude  /Users/you/.claude     enrolled
+codex   /Users/you/.codex      discovered
+omp     /Users/you/.omp/agent  discovered
 ```
 
-The scratchpad is the only thing that crosses from one subagent run to the next; everything else the loop produces lands in a commit or is thrown away.
+`discovered` means a known harness location that is not enrolled yet; the folder may not exist. The paths here are Sam's home folder in the Acme Coffee example, where only Claude Code is enrolled.
+
+### realm
 
 
-### Scratchpad
+A folder that holds your repositories and loose notes, so the agent can search them as one body of knowledge. Use one when your work spans several repos or you keep research next to the code. A repository inside a realm is a *member*. `atomic wiki scan` turns a folder into a realm. The examples on this page come from Acme Coffee, a fictional online coffee shop. Its realm is `~/acme`, with two member repos (`shop-api`, the backend, and `shop-web`, the storefront) and six buckets:
+
+```text
+~/acme/                the realm
+├── index.md           its homepage and member list, written by atomic wiki scan
+├── shop-api/          member repo, with its own .git
+├── shop-web/          member repo
+├── research/          bucket: questions being investigated, worked in stages
+├── facts/             bucket: what is true about the business
+├── tickets/           bucket: support tickets exported from the support desk
+├── people/            bucket: customers, suppliers and teammates
+├── images/            bucket: product photos and brand images
+└── content-ideas/     bucket: ideas for the blog and newsletter
+```
+
+The tree leaves out `AGENTS.md`, `CLAUDE.md`, `.atomic/` and `.claude/`. Scanning the realm:
+
+```text
+$ atomic wiki scan
+2 repos · 1 indexed · 1 pending
+
+indexed shop-api → /Users/you/acme/shop-api/docs/wiki/index.md
+pending shop-web
+```
+
+`pending` means that repo has no [repo wiki](#repo-wiki) yet: `shop-web` has none. The command also prints next steps, left out here. See [realm wiki](/reference/realm-wiki) and [Share a realm](/guides/realm-sharing).
+
+### bucket
 
 
-`.atomic/.scratchpad/<slug>/` is the loop's working memory: gitignored, written for the next subagent, one bundle per slug. `atomic scratchpad` owns it (`new`/`path`/`list`/`archive`). Three files, three write disciplines:
+A folder inside a realm for loose material that is not code: research, support tickets, product photos. Atomic keeps an `index.md` in each bucket that lists what is inside, so the agent can find an item (one file or folder in the bucket) without opening every file. `atomic wiki bucket add <name>` registers a folder as a bucket and creates its `index.md`. This is the `research/` bucket of the example realm:
 
-| File | Written | Holds | Why that discipline |
-|------|---------|-------|---------------------|
-| `BRIEF.md` | overwritten every iteration | what to build now | a stale brief is worse than none; the subagent treats it as current instructions |
-| `STATE.md` | append-only | one entry per iteration, plus the loop's base SHA | the audit trail, and the SHA scopes the finalize wiki refresh to this task's commits |
-| `FOLLOWUPS.md` | appended after any reviewer pass with findings | risks, nits, questions, numbered `F-1`, `F-2`, … | closed entries stay, marked with the iteration and commit that closed them |
+```text
+research/
+├── index.md                 purpose, conventions, and a generated list of items
+├── payment-providers/       one question being investigated
+└── subscription-pricing/    another
+```
 
-There is no `GOAL.md` or `PLAN.md`; the spec already is those. At the end you triage the ledger, and a deferred finding becomes `.atomic/project/followups/<id>.md`, committed and auto-loaded into later sessions. Full layout: [conventions](/reference/conventions).
+The lines Atomic generated in `research/index.md` for those two items:
 
+```text
+- [Payment providers](payment-providers/index.md) - Which card payment provider Acme Coffee should use for shop-api, out of Northpay, Cardwise and Paymint. · tags: payments, fees, decision
+- [Subscription pricing](subscription-pricing/index.md) - Whether Acme should sell a monthly coffee subscription, and at what price. Still collecting sources. · tags: pricing, subscription
+```
 
-### Worktrees
+The text after the dash comes from the item's `description` frontmatter. [Build a knowledgebase](/guides/knowledge-base) walks through buckets.
 
-
-A worktree is a second checkout on its own branch in a different directory. Under Claude Code it normally goes in `.claude/worktrees/<branch>/`; under OMP, Codex, or an unknown harness it goes in `<state-root>/worktrees/<branch>/` (`.atomic/worktrees/` by default). The `worktrees` preference can name another repository-relative path or `off`, and `atomic where --json` prints the resolved directory. `/implement` offers isolation for significant work on a clean tree, `/autopilot` uses a worktree, and `/cleanup` can retire it after protecting uncommitted or unpushed changes.
-
-
-### Subagents
-
-
-Atomic defines a roster of fresh-context agents, each scoped to one job, built on the [evaluator-optimizer pattern](https://www.anthropic.com/engineering/building-effective-agents): one agent writes, a separate one critiques and re-runs the tests. Scope is constrained too; the implementer's surgical mode refuses more than two files, and the strategist is read-only. Roster: [agents](/reference/agents).
+### repo wiki
 
 
-### Shipping
+The `docs/wiki/` folder inside one repository: an index plus one page per area of the code, so a session reads a short map first instead of exploring. `/refresh-wiki` writes it.
+
+```text
+shop-api/docs/wiki/
+├── index.md       read first, every session
+├── checkout.md    one page per area of the code
+├── payments.md
+├── data-model.md
+└── scan.md        raw file tree and languages
+```
+
+See [repo wiki](/reference/repo-wiki) for the generated pages of `shop-api`.
+
+### realm wiki
 
 
-Ask for the Git action you want: commit, push, open a PR, squash, or merge. `atomic-git-discipline` governs messages and provider operations. `/autopilot` can carry out the selected action at the end of its workflow.
+The realm itself. Its root `index.md` is the homepage: it links the member repositories and the buckets. There is no separate `wiki/` folder in a realm; each member repository keeps its own [repo wiki](#repo-wiki) under `docs/wiki/`. This is the generated part of the example realm's `~/acme/index.md`:
+
+```text
+## Members
+
+- [shop-api](shop-api/docs/wiki/index.md)
+- [shop-web](shop-web/)
+
+## Buckets
+
+- [content-ideas](content-ideas/index.md) - Ideas for the Acme blog and newsletter, one file per idea, each linking to the facts, research and images it needs.
+- [facts](facts/index.md) - Things that are true about Acme Coffee that the agent must look up rather than guess, covering shipping, returns,…
+- [images](images/index.md) - Product photos and brand images, sorted from a camera inbox into type folders with a described group folder per subject.
+- [people](people/index.md) - The people Acme Coffee deals with, one file per person, whether customer, supplier or team.
+- [research](research/index.md) - Questions being investigated to back a decision, worked in three stages from raw sources to a one-page recommendation.
+- [tickets](tickets/index.md) - Support tickets exported from the support desk, one file per ticket or one folder when a ticket has attachments.
+```
+
+Text you write in `index.md` survives a rescan. See [realm wiki](/reference/realm-wiki).
+
+### scratchpad
+
+
+A short-lived, gitignored working folder for one task, where commands leave notes for the next subagent. It lives at `<state-root>/.scratchpad/<slug>/`. Here Sam starts the discount-codes task in `shop-api`:
+
+```text
+$ atomic scratchpad new discount-codes --purpose plan
+/Users/you/acme/shop-api/.atomic/.scratchpad/discount-codes
+```
+
+```text
+discount-codes/
+├── BRIEF.md       the short brief handed to each helper agent
+├── SPEC.md        the builder's checklist, thrown away after the task
+├── STATE.md       a log of each build-and-review round
+├── FOLLOWUPS.md   non-blocking review findings to handle later
+└── meta.toml
+```
+
+See [conventions](/reference/conventions).
+
+### steering
+
+
+The instruction file a harness loads at the start of every session: `CLAUDE.md` for Claude Code, `AGENTS.md` for OMP and Codex. Atomic writes its own marked block into the global one and never touches your text outside the block.
+
+```text
+~/.claude/CLAUDE.md
+# Atomic
+
+<atomic>
+
+## User profile
+
+@~/.atomic/profile.md
+
+Personal facts (name, role, employer, projects, people) live in `~/.atomic/profile.md`; …
+…
+</atomic>
+```
+
+### code graph
+
+
+An index of your source code: which symbols exist, what calls what, and what imports what. It is optional, and the agent queries it instead of searching text. Build it with `atomic code index`. In `shop-api`:
+
+```text
+$ atomic code index
+indexing /Users/you/acme/shop-api…
+indexed: 14 files, 105 nodes, 127 edges
+
+$ atomic code callers charge_card --depth 1
+function  place_order  shop/orders.py:27
+function  charge_card  shop/payments.py:8
+function  test_charge_card_declines_a_declined_token  tests/test_orders.py:25
+function  refund_order  shop/refunds.py:21
+```
+
+`place_order`, `refund_order` and a test call `charge_card`; the `charge_card` line is the symbol you asked about. See [code intelligence](/reference/code-intel).
+
+### signals
+
+
+The facts Atomic collects about a repo without a model: file tree, languages, manifests, and lockfiles. `atomic signals scan` writes them to `docs/wiki/scan.md`, and the model then writes the repo wiki from those facts. The languages section of `shop-api`'s `scan.md`:
+
+```text
+## Languages
+
+- Python: 305 LOC (84%), 13 files (86%)
+- Markdown: 43 LOC (11%), 1 file (6%)
+- TOML: 12 LOC (3%), 1 file (6%)
+```
+
+### state root
+
+
+The folder where Atomic keeps repo-local state: the code index, settings, scratchpads, and follow-ups. It is `.atomic/` unless you choose otherwise. In `shop-api`, `atomic where --json` prints the resolved path:
+
+```text
+$ atomic where --json
+{
+  …
+  "state_root": "/Users/you/acme/shop-api/.atomic",
+  …
+}
+```
+
+```text
+shop-api/.atomic/
+├── .atomic-index/     the code graph database
+├── .scratchpad/       task folders
+└── rules/wiki/        pointer cards for the repo wiki
+```
+
+The repo's settings file, `atomic.toml`, lives in the same folder once the repo has settings.
+
+See [resolution order](#state-root-resolution-order).
+
+
+## State root resolution order
+
+
+Atomic keeps repo-local state (the code index, `atomic.toml`, scratchpads, follow-ups, wiki cards) in one folder called the [state root](#state-root). It is `.atomic/` unless you choose otherwise. The first row that answers wins:
+
+| Order | Source | Notes |
+|-------|--------|-------|
+| 1 | `ATOMIC_STATE_DIR` environment variable | One process only, never saved |
+| 2 | A saved choice from `atomic state adopt --dir <path>` | Shared by every worktree of the clone; `--clear` removes it |
+| 3 | A folder that already holds Atomic state | A lone legacy `.claude` state folder is used in place. Two candidates stop with an error that asks you to run `atomic state adopt`. |
+| 4 | `state.dir` in `~/.atomic/config.toml` | A repo-relative path such as `.config/atomic` |
+| 5 | `.atomic` | The default |
+
+Run `atomic where --json` to see the resolved path as `state_root`. To move state out of the legacy `.claude` folder, run `atomic state migrate`; `atomic repo init` and `atomic update` do this once on their own.
 
 
 ## Workflow preferences
 
 
-Workflow preferences decide where change requests, issues, follow-ups, and worktrees go. Five keys exist:
+Workflow preferences tell Atomic where change requests, issues, follow-ups, and worktrees go. For example, `shop-api`, whose `origin` is on GitHub, resolves like this:
+
+```text
+$ atomic workflow resolve
+<workflow-preferences level='resolved'>
+- source-control: github (origin)
+- source-control-host: github.com (origin)
+- issue-tracker: github (derived)
+- worktrees: .atomic/worktrees (default)
+warning: none
+Read: references/source-control/github.md, references/issue-tracking/github.md, references/worktrees.md
+</workflow-preferences>
+```
+
+The word in parentheses says where each value came from: `origin` (read from the `origin` remote), `default`, `derived` from another value, or the level that set it, such as `profile`. This is the output from a terminal; inside a Claude Code session the `worktrees` default is `.claude/worktrees`.
 
 | Key | Values |
 |-----|--------|
 | `source-control` | `github`, `gitlab`, `bitbucket`, `codeberg`, `none` |
-| `source-control-host` | the instance host, such as a GitHub Enterprise or self-hosted GitLab domain |
+| `source-control-host` | The instance host, such as a GitHub Enterprise or self-hosted GitLab domain |
 | `issue-tracker` | `github`, `gitlab`, `codeberg`, `linear`, `jira`, `trello`, `filesystem` |
-| `issue-tracker-project` | the team, project, or board to file in |
-| `worktrees` | a path, `auto`, or `off` |
+| `issue-tracker-project` | The team, project, or board to file in |
+| `worktrees` | A repo-relative path, `auto`, or `off` |
 
-Each key resolves per directory from three levels, read in this order:
+Each key is read from three levels, repo first, then realm, then profile:
 
 | Level | Where it lives |
 |-------|----------------|
 | repo | `<state-root>/workflow-preferences.md` in the repository |
 | realm | `<state-root>/workflow-preferences.md` at the realm root |
-| profile | the `## Workflow preferences` block in `~/.atomic/profile.md` |
+| profile | The `## Workflow preferences` block in `~/.atomic/profile.md` |
 
-The first explicit line wins. Without one, the `origin` remote decides `source-control`, and `issue-tracker` takes a detected Linear, Jira, or Trello login, else the source-control host's tracker, else `filesystem` when that host has none (`bitbucket`, `none`). Profile refresh writes what it detects into the profile block as soft lines ending `# detected`, and only when exactly one provider is signed in; a line without that marker is never touched.
+The first explicit line wins. Without one, Atomic infers `source-control` from the `origin` remote and `issue-tracker` from a signed-in Linear, Jira, or Trello login, else from the source-control host.
 
-`atomic workflow set <key> <value> [--level profile|realm|repo]` writes one preference. `atomic workflow resolve [--json]` shows the values, their sources, and the provider references to read. The session-start hook supplies the same block to shipping, issue, follow-up, and worktree workflows.
+```
+atomic workflow resolve [--json]
+atomic workflow set <key> <value> [--level profile|realm|repo]
+```
 
-
-## Parking things for later
-
-
-Use `/follow-up <text>` to record work you are deferring. Atomic resolves the issue tracker and uses the local ledger when the tracker cannot take the item. Use `/follow-up review` to triage stale ledger entries.
-
-
-## Skills vs commands
-
-
-| | Fires on | Role | Example |
-|---|----------|------|---------|
-| **Skill** | matching language, automatically | the how: always-on discipline | "let's implement the auth module" activates `atomic-tdd` |
-| **Command** | the slash you type | the when: workflows you start on purpose | `/atomic-plan`, `/implement` |
-
-Commands load skills for reusable instructions. For example, `/autopilot` uses `atomic-git-discipline` for shipping. See [skills](/reference/skills) and [commands](/reference/commands).
-
-
-## Documentation
-
-
-Code changes can leave documentation stale. `atomic-documentation` compares the task diff with tracked surfaces. A standalone request offers choices for each affected surface; implementation updates required docs and reviews them before accepting the new scan baseline.
+`resolve` shows each value and where it came from. `set` writes one line.
 
 
 ## Your work profile
 
 
-`~/.atomic/profile.md` stores facts that hold across repositories, such as your role and active projects. Install seeds the `## Environment` section. Volatility tags distinguish stable, changing, and machine-derived facts. If `/retro` finds a contradiction in the evidence you asked it to review, it proposes a correction for your approval.
+`~/.atomic/profile.md` holds facts that stay true across repositories, such as your role and active projects. Install creates it with blanks like these:
 
-Routing rule: anything still true in a different repo belongs in the profile; repo-specific conventions go to that project's wiki.
+```text
+## Work
+<volatile>
+- Employer: ...
+- Role: ...
+- Team: ...
+</volatile>
+```
+
+`/retro` may propose corrections, and you approve each one. Facts that are only true in one repository belong in that repository's wiki instead.
