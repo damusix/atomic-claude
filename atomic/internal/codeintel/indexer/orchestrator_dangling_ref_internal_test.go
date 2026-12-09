@@ -75,7 +75,7 @@ func TestStoreExtractionResult_DanglingOwnerRefSkippedNotFatal(t *testing.T) {
 	}
 
 	orch := &Orchestrator{db: database}
-	if err := orch.storeExtractionResult(ctx, relPath, "hash1", types.LanguageVue, stat, result); err != nil {
+	if err := orch.storeExtractionResult(ctx, relPath, "hash1", types.LanguageVue, stat, result, nil); err != nil {
 		t.Fatalf("storeExtractionResult must not fail on a dangling-owner ref, got: %v", err)
 	}
 
@@ -158,7 +158,7 @@ func TestStoreExtractionResult_OwnerExistsInDB_RefInsertedNoSkip(t *testing.T) {
 		Language: types.LanguageGo,
 	}
 	ownerResult := types.ExtractionResult{Nodes: []types.Node{ownerNode}}
-	if err := orch.storeExtractionResult(ctx, ownerPath, "hashA", types.LanguageGo, ownerStat, ownerResult); err != nil {
+	if err := orch.storeExtractionResult(ctx, ownerPath, "hashA", types.LanguageGo, ownerStat, ownerResult, nil); err != nil {
 		t.Fatalf("storeExtractionResult (owner file): %v", err)
 	}
 
@@ -184,7 +184,7 @@ func TestStoreExtractionResult_OwnerExistsInDB_RefInsertedNoSkip(t *testing.T) {
 	consumerResult := types.ExtractionResult{
 		UnresolvedReferences: []types.UnresolvedReference{crossFileRef},
 	}
-	if err := orch.storeExtractionResult(ctx, consumerPath, "hashB", types.LanguageGo, consumerStat, consumerResult); err != nil {
+	if err := orch.storeExtractionResult(ctx, consumerPath, "hashB", types.LanguageGo, consumerStat, consumerResult, nil); err != nil {
 		t.Fatalf("storeExtractionResult (consumer file): %v", err)
 	}
 

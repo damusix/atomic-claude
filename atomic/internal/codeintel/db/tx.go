@@ -51,10 +51,30 @@ func (t *Tx) DeleteNodesByFile(ctx context.Context, filePath string) error {
 	return nil
 }
 
+// DeleteEdgesFromFile deletes the edges whose source node is in filePath and
+// keeps the nodes, so edges into the file stay.
+func (t *Tx) DeleteEdgesFromFile(ctx context.Context, filePath string) error {
+	_, err := t.tx.ExecContext(ctx,
+		"DELETE FROM edges WHERE source IN (SELECT id FROM nodes WHERE file_path = ?)", filePath)
+	if err != nil {
+		return fmt.Errorf("codeintel/db: Tx.DeleteEdgesFromFile %s: %w", filePath, err)
+	}
+	return nil
+}
+
 func (t *Tx) DeleteFile(ctx context.Context, path string) error {
 	_, err := t.tx.ExecContext(ctx, "DELETE FROM files WHERE path = ?", path)
 	if err != nil {
 		return fmt.Errorf("codeintel/db: Tx.DeleteFile %s: %w", path, err)
+	}
+	return nil
+}
+
+// InvalidateFile blanks a file's content hash, so the next run re-indexes it.
+func (t *Tx) InvalidateFile(ctx context.Context, path string) error {
+	_, err := t.tx.ExecContext(ctx, "UPDATE files SET content_hash = '' WHERE path = ?", path)
+	if err != nil {
+		return fmt.Errorf("codeintel/db: Tx.InvalidateFile %s: %w", path, err)
 	}
 	return nil
 }

@@ -37,6 +37,13 @@ var migrations = []Migration{
 		Version: 3,
 		Up:      `ALTER TABLE unresolved_refs ADD COLUMN callee_expr TEXT`,
 	},
+	{
+		// Sync deletes by file_path for each changed file and each unchanged
+		// file that points into it.
+		Version: 4,
+		Up: `CREATE INDEX idx_nodes_file_path ON nodes(file_path);
+CREATE INDEX idx_unresolved_refs_file_path ON unresolved_refs(file_path)`,
+	},
 }
 
 const createSchemaVersionsSQL = `

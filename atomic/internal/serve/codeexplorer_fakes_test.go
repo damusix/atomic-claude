@@ -9,9 +9,9 @@ import (
 )
 
 type fakeCodeEngine struct {
-	// Reindex plumbing; see IndexAll.
-	IndexAllCalls int
-	IndexAllErr   error
+	// Reindex plumbing; see Refresh.
+	RefreshCalls int
+	RefreshErr   error
 
 	node          types.Node
 	nodesByName   []types.Node
@@ -73,9 +73,9 @@ func (f *fakeCodeEngine) Close() {}
 
 // Records the call so reindex tests can assert the endpoint reached the engine;
 // a real rebuild has no business running in a unit test.
-func (f *fakeCodeEngine) IndexAll(context.Context) error {
-	f.IndexAllCalls++
-	return f.IndexAllErr
+func (f *fakeCodeEngine) Refresh(context.Context) error {
+	f.RefreshCalls++
+	return f.RefreshErr
 }
 
 func fakeProviderFor(eng serve.CodeEngine) serve.EngineProvider {
@@ -138,4 +138,4 @@ func (r *richFakeCodeEngine) GetAllNodes(_ context.Context) ([]types.Node, error
 func (r *richFakeCodeEngine) GetAllEdges(_ context.Context) ([]types.Edge, error) { return nil, nil }
 func (r *richFakeCodeEngine) Close()                                              {}
 
-func (r *richFakeCodeEngine) IndexAll(context.Context) error { return nil }
+func (r *richFakeCodeEngine) Refresh(context.Context) error { return nil }

@@ -143,8 +143,8 @@ func (r *registry) idle(ttl time.Duration) []string {
 	return out
 }
 
-// SyncFunc is a field rather than a call to eng.Sync so tests can spy on it
-// without standing up a real engine. RunDaemon wires it to eng.Sync.
+// SyncFunc is a field rather than a call to eng.Refresh so tests can spy on it
+// without standing up a real engine. RunDaemon wires it to eng.Refresh.
 type SyncFunc func(ctx context.Context) error
 
 // Daemon is the per-project unix-socket MCP singleton. Start it with RunDaemon;
@@ -235,7 +235,7 @@ func RunDaemon(ctx context.Context, sourceRoot, dbPath string, now func() time.T
 		idleD:       serverIdleTTL,
 		reapD:       reapTick,
 		syncD:       watchInterval,
-		syncFn:      eng.Sync,
+		syncFn:      eng.Refresh,
 		connClosers: make(map[string]func()),
 		done:        make(chan struct{}),
 	}

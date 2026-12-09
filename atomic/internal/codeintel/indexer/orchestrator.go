@@ -234,6 +234,9 @@ type Orchestrator struct {
 	// skippedFiles counts unreadable or un-stat-able files from the last run.
 	// Skipping one is not fatal, but the count is surfaced so it stays visible.
 	skippedFiles atomic.Int64
+	// changedFiles counts the files the last run stored with nodes or pruned,
+	// which is when references need resolving again.
+	changedFiles atomic.Int64
 	// ignore filters discovery output against .claude/atomic.toml globs.
 	// Nil disables filtering.
 	ignore *config.IgnoreMatcher
@@ -243,6 +246,12 @@ type Orchestrator struct {
 // stat. Reset at the start of each run.
 func (o *Orchestrator) SkippedFiles() int {
 	return int(o.skippedFiles.Load())
+}
+
+// ChangedFiles returns how many files the most recent run stored with nodes or
+// pruned. Reset at the start of each run.
+func (o *Orchestrator) ChangedFiles() int {
+	return int(o.changedFiles.Load())
 }
 
 // SetIgnoreMatcher filters the file lists IndexAll, Sync, IndexPaths, and
@@ -295,7 +304,8 @@ func (o *Orchestrator) IndexAll(ctx context.Context, projectRoot string) error {
 // extensions and ignored paths. It deliberately does not prune: it is handed a
 // subset, so pruning would delete every file outside it.
 func (o *Orchestrator) IndexPaths(ctx context.Context, projectRoot string, paths []string) error {
-	return o.indexFiles(ctx, projectRoot, o.filterIgnored(projectRoot, paths), false)
+	o.changedFiles.Store(0)
+	return o.indexFiles(ctx, projectRoot, o.filterIgnored(projectRoot, paths), false, newRefreshClaims())
 }
 
 // Sync re-indexes only files whose content hash changed, and prunes files that
@@ -308,6 +318,7 @@ func (o *Orchestrator) Sync(ctx context.Context, projectRoot string) error {
 // scanAndIndex is the shared body of IndexAll and Sync: version check, scan,
 // index (full pass on a mismatch), prune, stamp.
 func (o *Orchestrator) scanAndIndex(ctx context.Context, projectRoot, scanErrPrefix string) error {
+	o.changedFiles.Store(0)
 	forceFull, needStamp, err := o.checkExtractorVersion(ctx)
 	if err != nil {
 		return fmt.Errorf("orchestrator: extractor version check: %w", err)
@@ -319,10 +330,11 @@ func (o *Orchestrator) scanAndIndex(ctx context.Context, projectRoot, scanErrPre
 	}
 	files = o.filterIgnored(projectRoot, files)
 
-	if err := o.indexFiles(ctx, projectRoot, files, forceFull); err != nil {
+	claims := newRefreshClaims()
+	if err := o.indexFiles(ctx, projectRoot, files, forceFull, claims); err != nil {
 		return err
 	}
-	if err := o.pruneDeleted(ctx, projectRoot, files); err != nil {
+	if err := o.pruneDeleted(ctx, projectRoot, files, claims); err != nil {
 		return err
 	}
 
@@ -341,7 +353,7 @@ func (o *Orchestrator) scanAndIndex(ctx context.Context, projectRoot, scanErrPre
 //
 // Each orphan is pruned in its own transaction, so a crash never leaves a
 // half-pruned file. Whole-tree callers only — IndexPaths must not prune.
-func (o *Orchestrator) pruneDeleted(ctx context.Context, projectRoot string, onDisk []string) error {
+func (o *Orchestrator) pruneDeleted(ctx context.Context, projectRoot string, onDisk []string, claims *refreshClaims) error {
 	present := make(map[string]bool, len(onDisk))
 	for _, p := range onDisk {
 		rel, err := filepath.Rel(projectRoot, p)
@@ -361,6 +373,11 @@ func (o *Orchestrator) pruneDeleted(ctx context.Context, projectRoot string, onD
 		if present[fr.Path] {
 			continue
 		}
+		dependents, err := o.dependents(ctx, projectRoot, fr.Path, claims)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("orchestrator: prune %s: %w", fr.Path, err))
+			continue
+		}
 		if err := o.db.WithTx(ctx, func(tx *db.Tx) error {
 			if err := tx.DeleteNodesByFile(ctx, fr.Path); err != nil {
 				return err
@@ -368,10 +385,17 @@ func (o *Orchestrator) pruneDeleted(ctx context.Context, projectRoot string, onD
 			if err := tx.DeleteUnresolvedRefsByFile(ctx, fr.Path); err != nil {
 				return err
 			}
+			for _, d := range dependents {
+				if err := replaceOutgoing(ctx, tx, d); err != nil {
+					return err
+				}
+			}
 			return tx.DeleteFile(ctx, fr.Path)
 		}); err != nil {
 			errs = append(errs, fmt.Errorf("orchestrator: prune %s: %w", fr.Path, err))
+			continue
 		}
+		o.changedFiles.Add(1)
 	}
 	return errors.Join(errs...)
 }
@@ -379,7 +403,7 @@ func (o *Orchestrator) pruneDeleted(ctx context.Context, projectRoot string, onD
 // indexFiles is the shared inner loop for IndexAll, Sync, and IndexPaths.
 // forceReindex bypasses indexOneFile's content-hash dedup for every file in
 // this call, which is how the extractor_version migration forces a full pass.
-func (o *Orchestrator) indexFiles(ctx context.Context, projectRoot string, filePaths []string, forceReindex bool) error {
+func (o *Orchestrator) indexFiles(ctx context.Context, projectRoot string, filePaths []string, forceReindex bool, claims *refreshClaims) error {
 	o.skippedFiles.Store(0)
 
 	var toIndex []string
@@ -401,7 +425,7 @@ func (o *Orchestrator) indexFiles(ctx context.Context, projectRoot string, fileP
 		wg.Add(1)
 		go func(p string) {
 			defer wg.Done()
-			if err := o.indexOneFile(ctx, projectRoot, p, forceReindex); err != nil {
+			if err := o.indexOneFile(ctx, projectRoot, p, forceReindex, claims); err != nil {
 				errCh <- err
 			}
 		}(path)
@@ -419,7 +443,7 @@ func (o *Orchestrator) indexFiles(ctx context.Context, projectRoot string, fileP
 
 // indexOneFile reads, extracts, and stores a single file. The relative path is
 // the canonical DB key.
-func (o *Orchestrator) indexOneFile(ctx context.Context, projectRoot, filePath string, forceReindex bool) error {
+func (o *Orchestrator) indexOneFile(ctx context.Context, projectRoot, filePath string, forceReindex bool, claims *refreshClaims) error {
 	relPath, err := filepath.Rel(projectRoot, filePath)
 	if err != nil {
 		relPath = filePath
@@ -444,15 +468,21 @@ func (o *Orchestrator) indexOneFile(ctx context.Context, projectRoot, filePath s
 	ext := strings.ToLower(compoundExt(relPath))
 	lang := extToLanguage[ext]
 
+	// Only a file indexed before can have edges pointing into it. A forced
+	// full pass re-extracts every file, so it has no dependents to refresh.
+	indexedBefore := false
 	if !forceReindex {
 		if existing, err := o.db.GetFile(ctx, relPath); err == nil {
 			if existing.ContentHash == contentHash {
 				return nil // unchanged — skip
 			}
+			indexedBefore = true
 		}
 	}
 
-	if fileLevelOnly[lang] {
+	result, ok := o.extract(ctx, relPath, ext, lang, string(src))
+	if !ok {
+		// Known extension, nothing to extract — file record only.
 		fr := types.FileRecord{
 			Path:        relPath,
 			ContentHash: contentHash,
@@ -460,56 +490,215 @@ func (o *Orchestrator) indexOneFile(ctx context.Context, projectRoot, filePath s
 			Size:        stat.Size(),
 			ModifiedAt:  stat.ModTime().UTC().Format(time.RFC3339),
 			IndexedAt:   time.Now().UTC().Format(time.RFC3339),
-			NodeCount:   0,
 		}
 		return o.db.UpsertFile(ctx, fr)
 	}
 
-	var result types.ExtractionResult
+	var dependents []outgoing
+	if indexedBefore {
+		dependents, err = o.dependents(ctx, projectRoot, relPath, claims)
+		if err != nil {
+			return err
+		}
+	}
+
+	if err := o.storeExtractionResult(ctx, relPath, contentHash, lang, stat, result, dependents); err != nil {
+		return err
+	}
+	o.changedFiles.Add(1)
+	return nil
+}
+
+// extract runs relPath's extractor over src. ok is false when the language is
+// file-level only or has no extractor: such a file gets a file row and no nodes.
+func (o *Orchestrator) extract(ctx context.Context, relPath, ext string, lang types.Language, src string) (result types.ExtractionResult, ok bool) {
+	if fileLevelOnly[lang] {
+		return result, false
+	}
 
 	if standaloneExts[ext] {
 		ex := o.standalone.For(ext)
 		if ex == nil {
-			fr := types.FileRecord{
-				Path:        relPath,
-				ContentHash: contentHash,
-				Language:    lang,
-				Size:        stat.Size(),
-				ModifiedAt:  stat.ModTime().UTC().Format(time.RFC3339),
-				IndexedAt:   time.Now().UTC().Format(time.RFC3339),
-			}
-			return o.db.UpsertFile(ctx, fr)
+			return result, false
 		}
-		result, err = ex.Extract(relPath, string(src))
+		var err error
+		result, err = ex.Extract(relPath, src)
 		if err != nil {
 			// Best-effort: record it in the file row and keep going.
 			result.Errors = append(result.Errors, err.Error())
 		}
-	} else {
-		cfg, tsLang, ok := o.langReg.For(lang)
-		if !ok {
-			// Known extension, no extractor config — file record only.
-			fr := types.FileRecord{
-				Path:        relPath,
-				ContentHash: contentHash,
-				Language:    lang,
-				Size:        stat.Size(),
-				ModifiedAt:  stat.ModTime().UTC().Format(time.RFC3339),
-				IndexedAt:   time.Now().UTC().Format(time.RFC3339),
-			}
-			return o.db.UpsertFile(ctx, fr)
-		}
-		extractor := extraction.NewTreeSitterExtractor(o.pool, tsLang, cfg)
-		result = extractor.Extract(ctx, relPath, string(src), lang)
-
-		// Harvest SQL out of host-language string literals and merge it in
-		// before the single store call.
-		if embeddedSQLHostExts[ext] {
-			embeddedSQLPostPass(ctx, relPath, string(src), &result, o.sqlExt, o.pool)
-		}
+		return result, true
 	}
 
-	return o.storeExtractionResult(ctx, relPath, contentHash, lang, stat, result)
+	cfg, tsLang, found := o.langReg.For(lang)
+	if !found {
+		return result, false
+	}
+	extractor := extraction.NewTreeSitterExtractor(o.pool, tsLang, cfg)
+	result = extractor.Extract(ctx, relPath, src, lang)
+
+	// Harvest SQL out of host-language string literals and merge it in
+	// before the single store call.
+	if embeddedSQLHostExts[ext] {
+		embeddedSQLPostPass(ctx, relPath, src, &result, o.sqlExt, o.pool)
+	}
+	return result, true
+}
+
+// refreshClaims records the dependents already taken in one run, so two
+// changed files do not both re-extract a file that points into each of them.
+type refreshClaims struct {
+	mu    sync.Mutex
+	files map[string]bool
+}
+
+func newRefreshClaims() *refreshClaims {
+	return &refreshClaims{files: make(map[string]bool)}
+}
+
+// claim reports whether the caller is the first in this run to ask for relPath.
+func (c *refreshClaims) claim(relPath string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.files[relPath] {
+		return false
+	}
+	c.files[relPath] = true
+	return true
+}
+
+// outgoing is what one file points at, freshly extracted: its edges and
+// unresolved references.
+type outgoing struct {
+	relPath string
+	lang    types.Language
+	result  types.ExtractionResult
+	// stale: the extraction does not reproduce what is stored, so the file is
+	// handed to the next run as changed instead of having its edges replaced.
+	stale bool
+}
+
+// dependents re-extracts the unchanged files with an edge into relPath. See
+// docs/design/code-intel-engine.md, "Sync and the edges of unchanged files".
+func (o *Orchestrator) dependents(ctx context.Context, projectRoot, relPath string, claims *refreshClaims) ([]outgoing, error) {
+	files, err := o.db.GetDependentFiles(ctx, relPath)
+	if err != nil {
+		return nil, fmt.Errorf("orchestrator: dependents of %s: %w", relPath, err)
+	}
+
+	var out []outgoing
+	for _, dep := range files {
+		if !claims.claim(dep) {
+			continue
+		}
+		rec, err := o.db.GetFile(ctx, dep)
+		if err != nil {
+			continue
+		}
+		absPath := dep
+		if !filepath.IsAbs(absPath) {
+			absPath = filepath.Join(projectRoot, dep)
+		}
+		src, err := os.ReadFile(absPath)
+		if err != nil {
+			out = append(out, outgoing{relPath: dep, stale: true})
+			continue
+		}
+		if rec.ContentHash != hashContent(src) {
+			continue
+		}
+		ext := strings.ToLower(compoundExt(dep))
+		lang := extToLanguage[ext]
+		result, ok := o.extract(ctx, dep, ext, lang, string(src))
+		if !ok {
+			continue
+		}
+		stored, err := o.reproducesStored(ctx, rec, result)
+		if err != nil {
+			return nil, fmt.Errorf("orchestrator: dependents of %s: %w", relPath, err)
+		}
+		out = append(out, outgoing{relPath: dep, lang: lang, result: result, stale: !stored})
+	}
+	return out, nil
+}
+
+// reproducesStored reports whether result holds exactly the nodes stored for
+// rec; edges and references carry node ids, which the foreign keys check.
+func (o *Orchestrator) reproducesStored(ctx context.Context, rec types.FileRecord, result types.ExtractionResult) (bool, error) {
+	if len(result.Errors) > 0 || len(result.Nodes) != rec.NodeCount {
+		return false, nil
+	}
+	nodes, err := o.db.GetNodesInFile(ctx, rec.Path)
+	if err != nil {
+		return false, err
+	}
+	stored := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		stored[n.ID] = true
+	}
+	for _, n := range result.Nodes {
+		if !stored[n.ID] {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// replaceOutgoing swaps a dependent's stored edges and references for the
+// freshly extracted ones, which the next resolution run turns back into edges.
+func replaceOutgoing(ctx context.Context, tx *db.Tx, d outgoing) error {
+	if d.stale {
+		return tx.InvalidateFile(ctx, d.relPath)
+	}
+	if err := tx.DeleteEdgesFromFile(ctx, d.relPath); err != nil {
+		return err
+	}
+	if err := tx.DeleteUnresolvedRefsByFile(ctx, d.relPath); err != nil {
+		return err
+	}
+	for _, e := range d.result.Edges {
+		if _, err := tx.InsertEdge(ctx, e); err != nil {
+			return fmt.Errorf("replaceOutgoing %s: insert edge: %w", d.relPath, err)
+		}
+	}
+	// Skipped references were recorded when the file itself was stored.
+	_, err := insertRefs(ctx, tx, d.relPath, d.lang, d.result)
+	return err
+}
+
+// insertRefs stores a file's unresolved references and returns a message for
+// each one it skipped.
+func insertRefs(ctx context.Context, tx *db.Tx, relPath string, lang types.Language, result types.ExtractionResult) ([]string, error) {
+	localNodeIDs := make(map[string]bool, len(result.Nodes))
+	for _, n := range result.Nodes {
+		localNodeIDs[n.ID] = true
+	}
+	var skipped []string
+	for _, ref := range result.UnresolvedReferences {
+		ref.FilePath = relPath
+		// Embedded SQL refs already carry Language==SQL, and createEdges keys
+		// Provenance:"embedded" off it.
+		if ref.Language == "" {
+			ref.Language = lang
+		}
+		// from_node_id has an FK to nodes(id): one ref with a missing owner
+		// would fail the whole transaction and skip resolution for the run.
+		if !localNodeIDs[ref.FromNodeID] {
+			exists, err := tx.NodeExists(ctx, ref.FromNodeID)
+			if err != nil {
+				return nil, fmt.Errorf("insertRefs: check owner node %s: %w", ref.FromNodeID, err)
+			}
+			if !exists {
+				skipped = append(skipped, fmt.Sprintf(
+					"skipped unresolved ref %s (%s): owner node %s not found", ref.ID, ref.ReferenceName, ref.FromNodeID))
+				continue
+			}
+		}
+		if err := tx.InsertUnresolvedRef(ctx, ref); err != nil {
+			return nil, fmt.Errorf("insertRefs: insert unresolved ref %s: %w", ref.ID, err)
+		}
+	}
+	return skipped, nil
 }
 
 // storeExtractionResult persists one file's extraction in a single
@@ -518,13 +707,15 @@ func (o *Orchestrator) indexOneFile(ctx context.Context, projectRoot, filePath s
 //
 // It deletes all the file's nodes before re-inserting because a node id embeds
 // its line: a moved symbol gets a new id, and an in-place REPLACE would strand
-// the old node with dangling edges.
+// the old node with dangling edges. That delete also takes the edges other
+// files have into this one; dependents carries what replaces them.
 func (o *Orchestrator) storeExtractionResult(
 	ctx context.Context,
 	relPath, contentHash string,
 	lang types.Language,
 	stat os.FileInfo,
 	result types.ExtractionResult,
+	dependents []outgoing,
 ) error {
 	now := time.Now()
 	nowUnix := now.Unix()
@@ -567,36 +758,14 @@ func (o *Orchestrator) storeExtractionResult(
 			}
 		}
 
-		// Language is only assigned when empty: embedded SQL refs already carry
-		// Language==SQL, and createEdges keys Provenance:"embedded" off it.
-		//
-		// Owner guard: from_node_id has an FK to nodes(id), so one ref whose
-		// owner never made it into result.Nodes would fail the whole file's
-		// transaction and skip the resolution phase for the entire run. Record
-		// the miss in the file's errors column and store the rest instead.
-		localNodeIDs := make(map[string]bool, len(result.Nodes))
-		for _, n := range result.Nodes {
-			localNodeIDs[n.ID] = true
+		skippedRefs, err := insertRefs(ctx, tx, relPath, lang, result)
+		if err != nil {
+			return fmt.Errorf("storeExtractionResult: %w", err)
 		}
-		var skippedRefs []string
-		for _, ref := range result.UnresolvedReferences {
-			ref.FilePath = relPath
-			if ref.Language == "" {
-				ref.Language = lang
-			}
-			if !localNodeIDs[ref.FromNodeID] {
-				exists, err := tx.NodeExists(ctx, ref.FromNodeID)
-				if err != nil {
-					return fmt.Errorf("storeExtractionResult: check owner node %s: %w", ref.FromNodeID, err)
-				}
-				if !exists {
-					skippedRefs = append(skippedRefs, fmt.Sprintf(
-						"skipped unresolved ref %s (%s): owner node %s not found", ref.ID, ref.ReferenceName, ref.FromNodeID))
-					continue
-				}
-			}
-			if err := tx.InsertUnresolvedRef(ctx, ref); err != nil {
-				return fmt.Errorf("storeExtractionResult: insert unresolved ref %s: %w", ref.ID, err)
+
+		for _, d := range dependents {
+			if err := replaceOutgoing(ctx, tx, d); err != nil {
+				return fmt.Errorf("storeExtractionResult: %w", err)
 			}
 		}
 

@@ -258,6 +258,33 @@ func (d *DB) GetEdgesByProvenance(ctx context.Context, provenance string) ([]typ
 	return collectEdges(rows)
 }
 
+// GetDependentFiles returns the other files holding a node with an edge into
+// filePath: the files that lose edges when filePath's nodes are deleted.
+func (d *DB) GetDependentFiles(ctx context.Context, filePath string) ([]string, error) {
+	rows, err := d.db.QueryContext(ctx, `
+		SELECT DISTINCT s.file_path
+		FROM nodes t
+		JOIN edges e ON e.target = t.id
+		JOIN nodes s ON s.id = e.source
+		WHERE t.file_path = ? AND s.file_path <> t.file_path AND s.file_path <> ''`, filePath)
+	if err != nil {
+		return nil, fmt.Errorf("codeintel/db: GetDependentFiles %s: %w", filePath, err)
+	}
+	defer rows.Close()
+	var files []string
+	for rows.Next() {
+		var f string
+		if err := rows.Scan(&f); err != nil {
+			return nil, fmt.Errorf("codeintel/db: GetDependentFiles %s: scan: %w", filePath, err)
+		}
+		files = append(files, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("codeintel/db: GetDependentFiles %s: %w", filePath, err)
+	}
+	return files, nil
+}
+
 // DeleteEdge removes one edge by ROWID.
 func (d *DB) DeleteEdge(ctx context.Context, id int64) error {
 	_, err := d.db.ExecContext(ctx, "DELETE FROM edges WHERE id = ?", id)

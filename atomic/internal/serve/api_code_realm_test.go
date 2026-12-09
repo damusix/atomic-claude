@@ -210,4 +210,4 @@ func TestAPICodeSchema_NotIndexed_Degraded(t *testing.T) {
 	}
 }
 
-func (r *realmRecordingEngine) IndexAll(context.Context) error { return nil }
+func (r *realmRecordingEngine) Refresh(context.Context) error { return nil }
