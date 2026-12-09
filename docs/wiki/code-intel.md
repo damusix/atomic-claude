@@ -106,7 +106,23 @@ Package mints, edge inserts, and ref deletes share one transaction per window, s
 
 `realm.MoveCodeIndexBlock` relocates the block and its stub after a mode change: it splices the block into the mode's file, strips it from the other with `wiki.StripCodeIndex`, and deletes the other file when nothing else is left. `convergeSteeringMode` in [`atomic/cmd/atomic/cmd_steering.go`](../../atomic/cmd/atomic/cmd_steering.go) runs it before the pair converters, for realm-scope roots only.
 
+### Contracts moved from the public pages
+
+
+**Coverage counts.** 31 languages: 23 tree-sitter grammars, 5 standalone regex extractors (SQL among them), and 3 file-level (YAML, Twig, properties). 23 route resolvers: gin, chi, echo, fiber, gorilla (Go); express, nestjs, koa, hapi, fastify, sails, adonisjs (Node); fastapi, flask, django (Python); laravel, symfony (PHP); rails (Ruby); actix, axum, rocket (Rust); spring (Java); phoenix (Elixir). The engine runs without CGO: grammars are compiled to WebAssembly and run through an embedded runtime.
+
+**Discovery.** `git ls-files` (tracked and untracked, `.gitignore` respected) reads working-tree content, so `sync` reflects uncommitted edits. Outside git it walks the directory, skipping common build and vendor directories without reading `.gitignore`.
+
+**Embedded SQL admission.** A host-language string is admitted when it is DDL (`CREATE TABLE|VIEW|INDEX|SEQUENCE|TRIGGER|FUNCTION|PROCEDURE|SCHEMA` plus a valid identifier) or DML (`SELECT`, `INSERT INTO`, `UPDATE`, `DELETE FROM`, `MERGE INTO` first) with one structural corroboration: a comma, comparison operator, quoted string, or placeholder. Python docstrings are excluded. Interpolations become `?`; an interpolated table name (`FROM ?`) emits no reference. DML references belong to the enclosing function. Line numbers are file-absolute. Twenty host languages are covered, including C++/Rust raw strings, Kotlin/Scala/Swift triple-quoted blocks, PHP/Ruby heredocs, Lua long brackets, C# verbatim strings, and Java text blocks. Concatenated queries are not reconstructed.
+
+**Standalone SQL.** `.sql`, `.ddl`, `.pgsql`, `.mysql`, `.sql.jinja` route to the SQL extractor: ANSI, Postgres, MySQL, T-SQL, RLS policies, Snowflake (stages, streams, tasks with `AFTER` edges, file formats, `COPY INTO` lineage, clones), and dbt (`ref()`/`source()` DAG, macros with scoped lineage, versioned refs `ref('m', v=2)` to `m_v2`, `config(alias=...)`). Node kinds include `stage`, `stream`, `task`, `file_format`, `model`, `macro`, `script`. T-SQL routines scope `#tmp` and `@t` per routine, record `OUTPUT ... INTO` targets, and resolve `alias.col` through `FROM`/`JOIN` aliases.
+
+**MCP daemon sync.** The poller calls `Engine.Refresh` every 10 seconds (`SyncInterval` in `mcp/daemon.go`), single-flight (a tick is skipped while one runs). `Refresh` is sync, then the framework pass and resolution; it skips those two when the sync stored or pruned no file and the engine has resolved once. `--no-watch` disables it; `--watch-interval <dur>` overrides it. `--repo <abs-path>` serves any repo regardless of cwd; sockets and locks sit next to the db, so daemons for different repos never collide. A live daemon on a legacy `.claude/.atomic-index` makes `state migrate` keep and report that directory.
+
+**Realm fan-out output.** Human output groups under `[<key>]` headers; `--json` returns `{"<key>": results}`. A member without a db is skipped with `[key] not indexed`. `--only` and `--exclude` (comma-separated keys) select members, not symbols. `<realm>/.atomic/code.toml` is seeded on first index and append-only. Position-sensing: realm root fans out; inside a member queries that member; a standalone repo with a local index is unchanged; otherwise `index not initialized — run atomic code index first`. Each member graph is independent: cross-repo calls stay unresolved by design. Doctor check 11 aggregates member health into one line naming only members that need action.
+
 ## Where it lives
+
 
 Package layout under [`atomic/internal/codeintel/`](../../atomic/internal/codeintel):
 

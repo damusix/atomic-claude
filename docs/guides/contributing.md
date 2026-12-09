@@ -3,6 +3,7 @@
 
 ## Setup
 
+
 After cloning, install the git hooks:
 
 ```bash
@@ -20,6 +21,7 @@ That writes the artifacts into `~/.claude/`, so a Claude Code session picks them
 
 
 ## Day-to-day workflow
+
 
 Everything that installs lives under `context/`, and it lives there exactly once:
 
@@ -41,12 +43,10 @@ To let agents answer structural questions about this codebase from the real symb
 
 ## Git hooks
 
-The pre-commit hook has two stages:
 
-1. **Follow-ups** — when any followup entry is staged, regenerates `INDEX.md`
-2. **Frontend** — when any `atomic/internal/serve/frontend/` file (outside `dist/`) is staged, rebuilds the committed `dist/` and re-stages it
+The pre-commit hook has one stage: when a follow-up entry is staged, it regenerates the follow-ups `INDEX.md`. It warns and skips if `atomic` is not on your `PATH`.
 
-There is no render or bundle stage. Artifacts are committed in source form and expanded at build time, so nothing generated needs staging.
+There is no render, bundle, or frontend stage. Artifacts are committed in source form and expanded at build time, and the frontend `dist/` is gitignored, so nothing generated needs staging.
 
 Install or uninstall the hook manually:
 
@@ -70,6 +70,7 @@ If the PR revision or `next` moves during CI, the merge job leaves the PR untouc
 
 ## The embedded bundle
 
+
 The `atomic` binary embeds `context/` at build time via `go:embed`. The embed directive cannot reach a parent directory and will not follow a symlink, so `context/` is mirrored into `atomic/internal/embedded/bundle/` before it can be embedded.
 
 That mirror, and the `manifest.go` beside it, are build artifacts — gitignored, never committed. Partial expansion happens in the same pass, so this is the only generation step in the repo:
@@ -84,6 +85,7 @@ context/**  →  make bundle  →  atomic/internal/embedded/{bundle/**, manifest
 
 ## The serve frontend
 
+
 `atomic serve`'s browser UI is a React + TypeScript SPA in a Bun workspace at `atomic/internal/serve/frontend/`. Bun is the package manager, bundler, and test runner — no npm, Vite, or Jest. Conventions (LogosDX data layer, Ark UI primitives, component layout) live in `frontend/CLAUDE.md`.
 
 The built `dist/` is gitignored and embedded into the binary via `go:embed`, the same arrangement as the artifact bundle. `make build`, `make test`, and `make vet` run `make frontend` first, so building the binary needs Bun on the machine. The pipeline:
@@ -96,6 +98,7 @@ Run `bun test` from `frontend/` for the component suite. Nothing rebuilds `dist/
 
 
 ## Shared partials
+
 
 A command, agent, or the global steering source can pull in a block that recurs across files, rather than repeating it:
 
@@ -116,3 +119,22 @@ Two things to know:
 - **An undefined partial fails the build.** A directive naming a partial that does not exist stops `make bundle` rather than shipping an artifact with a hole in it.
 
 Adding a command or agent means adding one file under `context/commands/` or `context/agents/`. Removing one means deleting that file.
+
+
+## Examples in the docs
+
+
+Every example in the public docs uses one fictional project, Acme Coffee: a Python backend (`shop-api`), a TypeScript storefront (`shop-web`), and a realm folder of business notes around them. No example uses Atomic's own source, so a reader can always tell the example from the tool.
+
+The project exists as real files in `examples/acme/`, with a script that builds it under a throwaway home directory:
+
+```bash
+T=$(cd "$(mktemp -d)" && pwd -P) && mkdir -p "$T/Users/you"
+HOME="$T/Users/you" ATOMIC="$PWD/bin/atomic" examples/acme/build.sh "$T/Users/you"
+```
+
+When you add or change an example:
+
+1. Build the project and run the real command there. Paste the output, with the temp prefix removed so paths read `/Users/you/acme/...`. `pwd -P` above resolves the macOS `/var` symlink, so the prefix you strip is the one the output prints.
+2. Use the names the project already has. `examples/acme/README.md` lists the repos, people, tickets and buckets.
+3. If the example needs a file the project lacks, add it to `examples/acme/` in the same change. A file that would change output other pages quote goes in `examples/acme/extras/`, which the build does not copy. A file the page has the reader or the agent create stays on the page.

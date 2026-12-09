@@ -1,65 +1,96 @@
-# atomic docs index
+# Index a docs folder
 
-`atomic docs index` rebuilds the `<bucket-docs>` region of `<dir>/index.md` from the frontmatter of the markdown files beside it, for any directory you name. It writes the same region as `atomic wiki bucket index` and reads frontmatter the same way. It handles subdirectories, ordering, and dot-prefixed names by its own rules, listed under [Frontmatter it reads](#frontmatter-it-reads). Everything outside the region stays byte-identical. `--check` renders without writing, so CI can fail a pull request whose index lags its files.
+
+An index is a table of contents that `atomic docs index <dir>` writes into `<dir>/index.md`. It lists every other Markdown file in the folder with its title and a one-line description. An agent can then read that one small table and open only the page it needs, instead of opening every file. Use it on an ordinary documentation folder; a [realm](/reference/concepts#realm) wiki builds the same table for its buckets by itself. The examples below run it on `docs/guides/` in `shop-api`, the example repo of the fictional Acme Coffee shop.
+
+
+## What it generates
+
+
+A folder with three small files and an `index.md` that has only a heading and one sentence:
+
+```text
+shop-api/docs/guides/
+├── index.md         "# Guides" and one sentence
+├── refunds.md       has title, description and tags in frontmatter
+├── local-setup.md   no frontmatter, just "# Local setup" and a sentence
+└── stock-file.md    frontmatter with only a description
+```
+
+```text
+$ atomic docs index docs/guides
+docs/guides: 2 indexed, 1 unindexed
+```
+
+`docs/guides/index.md` now reads:
+
+```markdown
+# Guides
+
+Developer guides for shop-api, the Acme Coffee backend.
+
+<bucket-docs>
+
+## Docs
+
+- [Issue a refund](refunds.md) - How refund_order credits the card, records the refund and builds the email the customer gets. · tags: payments, refunds
+- [stock-file](stock-file.md) - How data/stock.csv feeds the stock check that runs before an order is placed.
+
+### Unindexed
+
+- [Local setup](local-setup.md) - Install Flask, then start the server. The tests need no install: run python3 -m unittest.
+
+</bucket-docs>
+```
+
+Atomic rewrites only the region between the `<bucket-docs>` tags. Everything else in `index.md` is untouched. If the tags are missing they are appended, and a missing `index.md` is created holding just the region. Rerun the command after adding or editing files.
+
+
+## Where title and description come from
+
+
+| Frontmatter | Becomes | Without it |
+|-------------|---------|------------|
+| `title` | The link text | The first heading, then the file name |
+| `description` | The text after the link, cut at 120 characters | The first line of prose |
+| `tags` | A ` · tags: a, b` suffix | No suffix |
+
+A file with none of `title`, `type`, `description`, `tags`, `status`, or `created` is listed under `### Unindexed`, as `local-setup.md` is above. `index.md` itself is never listed.
 
 
 ## Usage
 
-    atomic docs index [--check] <dir>...
 
-Each directory is processed and reported, even when an earlier one fails. Relative paths resolve from the current directory. A directory whose name starts with `-` needs `--` before it: `atomic docs index -- -drafts`. An `index.md` without a `<bucket-docs>` region gets one appended; a missing `index.md` is created holding only the region.
+```
+atomic docs index [--check] <dir>...
+```
 
-Write mode prints one count line per directory:
+| Flag | Effect |
+|------|--------|
+| `--check` | Write nothing. Print `STALE <dir>/index.md` for each directory whose listing is out of date |
 
-    $ atomic docs index docs/help/admin
-    docs/help/admin: 2 indexed, 0 unindexed
+Pass several directories to index them all. Put `--` before a directory name that starts with `-`.
 
-    $ cat docs/help/admin/index.md
-    # Admin help
+Use `--check` in CI to fail a pull request whose index lags its files:
 
-    How the admin portal works.
+```text
+$ atomic docs index --check docs/guides
+STALE docs/guides/index.md
+$ echo $?
+1
+```
 
-    <bucket-docs>
-
-    ## Docs
-
-    - [Jobs](jobs.md) - Read the worker queue.
-    - [Sources](sources.md) - Register a source and start its crawl. · tags: ingest
-
-    </bucket-docs>
-
-`--check` prints a `STALE` line for each directory whose region differs from a fresh render, prints nothing for a fresh one, and writes nothing. Errors go to stderr:
-
-    $ atomic docs index --check docs/help/admin docs/help/nope
-    STALE docs/help/admin/index.md
-    atomic docs index: read dir docs/help/nope: open docs/help/nope: no such file or directory
-    $ echo $?
-    2
+Here someone added `docs/guides/discounts.md` after the last run, so the listing no longer matches the folder.
 
 
 ## Exit codes
 
+
 | Code | Write mode | `--check` |
 |------|------------|-----------|
-| 0 | every directory indexed | every region fresh |
-| 1 | a directory failed (missing, unreadable, unpaired `<bucket-docs>` tag) | a region is stale |
-| 2 | usage error (no directory, unknown flag, a flag or `--` after a directory) | a directory failed, or a usage error |
-
-Across several directories the highest code wins, so under `--check` an error outranks a stale region. `--check` follows the 0 fresh / 1 stale / 2 error convention of `atomic docs stale`.
+| 0 | Every directory indexed | Every listing is current |
+| 1 | A directory failed: missing, unreadable, or unpaired `<bucket-docs>` tag | A listing is stale |
+| 2 | Usage error | A directory failed, or usage error |
 
 
-## Frontmatter it reads
-
-| Key | Used for |
-|-----|----------|
-| `title` | Link text. Falls back to the first H1 outside a code fence, then the filename stem. |
-| `description` | Text after the link. Past 120 characters it is cut at the last whole word and ends in `…`. Falls back to the first prose line of 15 or more letters; with none, the entry is link-only. |
-| `tags` | ` · tags: a, b` suffix. A YAML string list or a single string; any other shape is ignored. |
-
-A file whose frontmatter carries none of `title`, `type`, `description`, `tags`, `status`, or `created` is listed under `### Unindexed` and counted as unindexed. `index.md` itself is never listed. A subdirectory with a sibling `<slug>.md` collapses into that entry as a router; a subdirectory without one is listed as an orphan subtree and counted as unindexed. The frontmatter rules are the same ones [`atomic wiki bucket index`](/reference/realm-wiki) applies to capture buckets. Bucket listings differ in three ways:
-
-- **Subdirectories.** A bucket lists each subdirectory as its own entry linked to `<name>/index.md`, with no router or orphan handling, and recurses so every subdirectory gets an index. `atomic docs index` indexes only the directories you name, one level each.
-- **Order.** A bucket sorts a name with a leading number by that number, so `9_x` comes before `10_x`. `atomic docs index` sorts by plain path.
-- **Dot-prefixed names.** A bucket leaves out dot-prefixed files and folders. `atomic docs index` lists dot-prefixed files, and a dot-prefixed folder such as `.obsidian/` as an orphan subtree.
-
-Do not point `atomic docs index` at a registered bucket or any folder inside one. `atomic wiki scan` and `atomic wiki bucket index` rebuild every bucket folder under the bucket rules, so the two verbs overwrite each other's listing, and `--check` reports a freshly rebuilt bucket folder as `STALE`.
+Do not run this command on a registered realm bucket or a folder inside one. `atomic wiki scan` rebuilds those listings under different rules, so the two overwrite each other. See [Wiki realm](/reference/realm-wiki).

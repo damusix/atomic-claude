@@ -376,6 +376,72 @@ silently corrupts graphs:
    (per-connection — single-connection mandate), WAL, `synchronous=NORMAL`,
    cache/mmap.
 
+## Sync and the edges of unchanged files
+
+After a sync and the resolution pass that follows it, the graph is the one a
+fresh index of the same tree would build. Invariant 2 makes that harder than
+re-indexing the changed files, because of two rules that meet:
+
+- Deleting a file's nodes cascades to every edge into them, including edges
+  that start in other files.
+- Resolving a reference deletes the reference and keeps only the edge. An
+  unchanged file is not extracted again, so nothing is left to rebuild its edge
+  from.
+
+So when file `F` changes or disappears, sync also refreshes each unchanged file
+`D` that has an edge into `F`:
+
+1. `GetDependentFiles(F)` lists the files with an edge into `F`.
+2. Each `D` is extracted again from disk. A `D` whose content hash differs from
+   its file row is left alone: this sync or the next re-indexes it whole.
+3. In the transaction that deletes `F`'s nodes, every edge whose source node is
+   in `D` and every unresolved reference of `D` is replaced with the fresh
+   extraction.
+4. Resolution turns `D`'s references back into edges.
+
+Step 3 replaces nothing when the extraction does not reproduce the nodes stored
+for `D`: the file cannot be read, the extractor reports an error, or the node
+ids differ. The transaction blanks `D`'s content hash instead, so the next sync
+re-indexes `D` as a changed file.
+
+Until step 4 runs, `D` has no outgoing edges, so every caller of sync runs
+resolution after it. `atomic code sync` and `atomic code index` call the three
+passes themselves. The MCP daemon's poller and serve's reindex call
+`Engine.Refresh`, which runs sync, the framework pass and resolution. `Refresh`
+skips the last two when the engine has already resolved once and the sync
+stored or pruned no file, which keeps an idle poll to the file scan.
+
+`D` keeps its own nodes, so the refresh stops at `D` and does not reach the
+files that point into `D`. Within one run a `D` is refreshed once: the first
+changed file to ask for it replaces all of it. A forced full index skips the
+refresh because it extracts every file anyway.
+
+Two cases still differ from a fresh index. A `D` that step 3 could not replace
+has no edges into `F` until the next sync re-indexes it, and the sync that
+skipped it still succeeds. A SQL string that names no known table has its
+reference deleted without an edge (`docs/spec/sql-string-match.md`), so a table
+created later gains no edge from a file that did not change.
+
+The refresh is file-level on purpose. Two narrower versions were measured on a
+1,153-file tree with its 12 most-depended-on files edited, comparing the edge
+list with a fresh index of the edited tree (96,582 edges):
+
+| Version | Sync time | Edge lines that differ from a fresh index |
+|---|---|---|
+| No refresh (the bug) | 9.4s | 18,298 |
+| Match each lost edge to a reference by node, line, column and kind | 14.8s | 5,138 |
+| Refresh only the nodes that had an edge into `F` | 30.8s | 6 |
+| Refresh whole files | 37.7s | 0 |
+| Fresh index | 29.6s | n/a |
+
+The cause of the six node-level differences was not found, so the narrower
+refresh was not pursued. The measured edit is the worst case and costs more
+than a fresh index. Editing one of those 12 files took 10.1s, a file nothing
+points into 2.8s, and a sync with no change 1.9s. Migration 4 in
+`db/migrations.go` adds `idx_nodes_file_path` and
+`idx_unresolved_refs_file_path` for the per-file deletes; they cut the
+12-file sync from 46.5s to 38.0s when first measured.
+
 ## Cross-cutting Go conventions (decide once)
 
 Stated here so 24 checkpoints don't each reinvent them:

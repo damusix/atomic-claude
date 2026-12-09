@@ -1,0 +1,19 @@
+{
+  "order_id": 5521,
+  "created_at": "2026-10-28T18:42:00Z",
+  "status": "paid",
+  "customer": {
+    "name": "Priya Nair",
+    "email": "priya.nair@example.com"
+  },
+  "items": [
+    { "sku": "ETH-250", "qty": 2, "unit_cents": 1850 },
+    { "sku": "FILTERS-100", "qty": 1, "unit_cents": 700 }
+  ],
+  "total_cents": 4400,
+  "payment": {
+    "amount_cents": 4400,
+    "provider_ref": "ch_visa_4400"
+  },
+  "discount_code": null
+}

@@ -635,7 +635,7 @@ func Report(plan []FileAction, targetDir string) string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString("Atomic Claude install summary\n")
+	sb.WriteString("Atomic install summary\n")
 
 	if len(installed) > 0 {
 		fmt.Fprintf(&sb, "\nInstalled (%d):\n", len(installed))

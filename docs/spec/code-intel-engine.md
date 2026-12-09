@@ -362,6 +362,11 @@ delete/update is mandatory FTS5 content-table protocol). Edge indexes: **only**
 `idx_edges_provenance` — **do NOT** add narrow `idx_edges_source`/`_target`; the
 composites cover source-only/target-only via left-prefix; v4 drops the narrow
 ones. Node indexes include `idx_nodes_lower_name ON nodes(lower(name))` (v3).
+The Go port adds `idx_nodes_file_path ON nodes(file_path)` and
+`idx_unresolved_refs_file_path ON unresolved_refs(file_path)` in its own
+migration 4 (`db/migrations.go`), outside the copied DDL. They serve the
+per-file deletes a sync runs for a changed file and for each unchanged file
+that points into it.
 
 ### B. Node-id scheme (COPY exactly) — `src/extraction/tree-sitter-helpers.ts:18`
 
@@ -862,3 +867,22 @@ index, and every fresh index added a redundant root line.
 
 **Superseded:** the append ran whenever the state root was inside the
 repository.
+
+### 2026-12-08 — Sync refreshes the files that point into a changed file
+
+**What changed:** when a file changes or is pruned, any index pass that is not
+a forced full pass re-extracts each unchanged file with an edge into it and
+replaces that file's edges and unresolved references in the same transaction.
+`Engine.Refresh` runs sync, the framework pass and resolution; the MCP daemon's
+poller and serve's reindex call it. Migration 4 adds `idx_nodes_file_path` and
+`idx_unresolved_refs_file_path`. The flow and the measurements are in
+`docs/design/code-intel-engine.md`, "Sync and the edges of unchanged files".
+
+**Why:** deleting the changed file's nodes cascaded to the edges other files
+had into it, and those edges could not be rebuilt because resolution had
+deleted the references behind them. Callers of a function disappeared after
+its file changed (#368). The daemon and serve never ran resolution, so a file
+they stored kept its references and gained no edges.
+
+**Superseded:** sync re-extracted changed files only; the daemon's poller
+called `Engine.Sync` and serve's reindex called `Engine.IndexAll`.

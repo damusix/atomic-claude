@@ -1,184 +1,266 @@
-# Workflow
+<script setup>
+import SessionPlayer from '../../.vitepress/theme/SessionPlayer.vue'
+import { FLOW } from '../../.vitepress/theme/flow-script'
+</script>
 
-Atomic Claude follows a lifecycle: set up the repo, plan the work, implement it, fix what breaks, ship it, and learn from the session.
+# Plan, build, ship
 
-That lifecycle is a loop in the loop-engineering sense. Every stage ends at an objective gate, and `/autopilot` runs the whole circuit unattended.
 
-The lifecycle, with the optional gates and the failure path:
+Every coding agent can plan and build. Atomic makes the plan and the build readable by a person. We evolved to recognize fruit and predators, not to read text, so Atomic shows you the work as shapes: the result you get, the options side by side, the logic as a diagram. You approve that instead of a wall of prose. Then it builds the least code that does the job, and a second agent reviews every piece.
+
+<SessionPlayer :session="FLOW" />
+
+
+## Plan
+
+
+```
+/atomic-plan add a discount code to checkout
+```
+
+The examples on this page follow one task in `shop-api`, the example repo of the fictional Acme Coffee shop: adding a discount code (`SPRING10`) to checkout.
+
+`/atomic-plan` sizes the task first:
 
 ```mermaid
 flowchart TD
-    S["setup: /setup-wiki + /refresh-wiki"] --> P["plan: /atomic-plan"]
-    P --> I["implement: /implement"]
-    I --> SH["ship: request a Git action"]
-    SH --> T["track: /follow-up"]
-    T --> R["learn: /retro"]
-    R -.->|lessons become config| P
-    P -.->|optional| GE["/gather-evidence"]
-    P -.->|optional| CS["/challenge-swarm"]
-    GE -.-> P
-    CS -.-> P
+    T["Your task"] --> Z{"How big?"}
+    Z -->|small| In["Short spec in the conversation"]
+    Z -->|larger| D["Design in docs/design/<br/>+ SPEC.md in the scratchpad"]
+    D --> Rv["Independent reviewer checks the spec"]
+    Rv -->|changes requested| D
+    Rv -->|PASS| Ap{"You approve?"}
+    In --> Ap
+    Ap -->|yes| Go["Hand off to /implement"]
+    Ap -->|no| D
 ```
 
-`/autopilot` runs the same circuit start to finish without stopping at your approval gates.
+Nothing is built until you approve. What you approve is the design, written to be looked at:
 
-
-## 0. Set up your repo
-
-Before your first session in a new project, two commands teach Claude what it is looking at:
-
-```
-/setup-wiki
-/refresh-wiki
-```
-
-`/setup-wiki` proposes missing repo setup. `/refresh-wiki` refreshes the [repo wiki](/reference/repo-wiki) on demand. Implementation uses the scan and task diff to maintain affected docs, including the repo wiki. [Realm capture buckets](/reference/realm-wiki) stay separate.
-
-
-## 1. Plan
-
-```
-/atomic-plan
-```
-
-For small tasks, write the spec inline. For larger work, write the durable design in `docs/design/` and derive `SPEC.md` in the task scratchpad. Keep it available through implementation and review; discard it only after the task is accepted. Existing tracked specs stay in place.
-
-Business rules live in `docs/business/<domain>.md`, one page per wiki domain. A rule enters that page only when a human stated it. The design links the rules that apply and records anything the agent assumed under `## Assumptions`, so a reviewer who was absent can tell a stated rule from a guess.
-
-The full spec makes the work and its proof inspectable:
-
-| Section | What it shows |
-|---------|---------------|
-| `## Change tree` | every file the work creates, modifies, or removes |
-| `## Outline` | the named pieces inside those files, one line each |
-| `## Flows` | Links to flows in the design, plus only the flows not covered there. |
-| `## End-to-end proof` | The setup, complete action, and observable result. Checkpoints have separate checks. |
-
-Together they expose blast radius, shape, and behavior without reverse-engineering prose. The reviewer later walks the delivered work against the outline.
-
-The end-result contract names what the user can do or observe, what is out of scope, and the check that proves the full result. Checkpoints prove individual slices.
-
-| Main uncertainty | Method |
+| You need to judge | The design shows |
 |---|---|
-| Is a claim true? | `/gather-evidence` |
-| Does a decision hold up in dialogue? | `/pressure-test` |
-| What problems can independent reviewers find in a written plan? | `/challenge-swarm` |
+| What you get | The result itself: the call and its output, the request and response, the same input before and after |
+| How the logic works | A diagram for branches, handoffs, and failures. An entity diagram for data. A decision table for combinations |
+| Which approach | The viable approaches in one table, with benefits, costs, and the one it recommends |
+| How it looks | 2 to 4 labeled variants per choice, in an HTML page you open and pick from |
+| What was guessed | An `## Assumptions` list: what the agent took as true without you saying it |
 
-The planner recommends the method that fits. On explicit request it can run a challenger and respondent as separate subagents; decisions that alter the user-facing contract still go to the user.
+The design has no function bodies or migration code. You judge behavior and tradeoffs; the agent owns the implementation.
+
+The spec is the builder's checklist: the files the work touches, the pieces inside them, and the end-to-end check that proves it works. It is thrown away after the task. Lasting decisions stay in the design. The [scratchpad](/reference/concepts#scratchpad) is the task's private working folder.
+
+Business rules go in `docs/business/<domain>.md`, and only when a person stated them. The design links the rules that apply.
+
+If you are unsure about something before approving, pick the check that fits:
+
+| You are unsure whether... | Run |
+|---------------------------|-----|
+| A claim is true (does the cart keep totals in integer cents?) | `/gather-evidence` |
+| A decision holds up (apply `SPRING10` after rounding each line) | `/pressure-test` |
+| A written plan has holes | `/challenge-swarm` |
+
+`/atomic-plan` recommends one when it sees the need.
 
 
-## 2. Implement
+## Build
 
-Use `/implement` with a task or an approved spec. It works directly when the context is already loaded and delegates cohesive checkpoints otherwise.
 
-Each checkpoint goes through independent review before it can commit. Delegated work follows this sequence:
+```
+/implement <task>
+/implement @<scratchpad-path>/SPEC.md
+```
+
+Use the path `/atomic-plan` printed. `/implement` splits the work into checkpoints, each a cohesive chunk. It writes a checkpoint itself when it has the context, and hands it to a fresh-context agent otherwise. Every checkpoint goes through the same loop:
 
 ```mermaid
-sequenceDiagram
-    accTitle: One iteration of the implement-review loop, and the final audit
-    accDescr: The reviewer gates each checkpoint. An accepted checkpoint can carry advisory nits to final cleanup. The auditor checks the whole result once; any fixes go through checkpoint review.
-    participant U as you
-    participant O as orchestrator
-    participant S as scratchpad (BRIEF · STATE · FOLLOWUPS)
-    participant I as implementer (fresh context)
-    participant R as reviewer (fresh context)
-    participant A as auditor (fresh context)
-    O->>S: write BRIEF — scope, spec path (once, at start)
-    O->>I: dispatch — this iteration's scope, prior findings
-    S-->>I: BRIEF + spec (read-only)
-    I-->>O: report — did, files touched, test signals
-    O->>R: review the task-only checkpoint patch
-    S-->>R: BRIEF + spec (read-only)
-    R-->>O: findings + VERDICT
-    O->>S: record any deferred advisory nits
-    alt PASS
-        O->>O: commit the checkpoint
-    else CHANGES_REQUESTED
-        O->>I: next round, blocking findings as focus
-    end
-    opt same signal 2 rounds
-        O->>U: offer /pressure-test · strategist · continue
-    end
-    opt every checkpoint green
-        O->>A: audit delivery, proof, and deferred nits
-        A-->>O: verdict and remaining fixes
-    end
+flowchart TD
+    W["Write or fix the checkpoint"] --> C{"Tests and checks pass?"}
+    C -->|no| W
+    C -->|yes| R{"Fresh reviewer's verdict"}
+    R -->|CHANGES_REQUESTED| W
+    R -->|PASS| K["Commit the checkpoint"]
+    K --> N{"More checkpoints?"}
+    N -->|yes| W
 ```
 
-The scratchpad in that diagram is a slug-keyed work bundle — `atomic scratchpad new <slug> --purpose implement` creates or extends it, and a later phase on the same task joins it rather than opening a new one. Artifacts resolve its path, and where session reports for this project live, via `atomic where --json` rather than constructing them. → [conventions](/reference/conventions)
+If the same problem survives two review rounds, `/implement` offers `/pressure-test`, the strategist agent, or another round.
 
-The reviewer blocks avoidable duplication, library drift, and speculative abstractions before the checkpoint commits. Outside Autopilot, only explicitly advisory polish can wait. Autopilot fixes every finding at the gate that reports it.
-
-The audit runs once after the docs update. It checks the whole result, including cross-checkpoint consistency and remaining polish. Send audit fixes through checkpoint review and verification before accepting the scan. Do not rerun the audit.
-
-Use `/implement @<scratchpad-path>/SPEC.md` with the actual path from `/atomic-plan`.
+### Less code, on purpose
 
 
-### Known-cause fixes
+Code you have to read is code you have to maintain. Before the builder writes anything, it walks these questions and stops at the first exit:
+
+```mermaid
+flowchart TD
+    Q1(["Does it need to exist?"]) -->|no| S1["Skip it"]
+    Q1 -->|yes| Q2(["Already in the codebase?"])
+    Q2 -->|yes| S2["Reuse it"]
+    Q2 -->|no| Q3(["Does an installed dependency do it?"])
+    Q3 -->|yes| S3["Use the dependency"]
+    Q3 -->|no| Q4(["Standard library or platform feature?"])
+    Q4 -->|yes| S4["Use that"]
+    Q4 -->|no| Q5(["Can it be one line?"])
+    Q5 -->|yes| S5["Write the one line"]
+    Q5 -->|no| S6["Write the minimum,<br/>in the repo's existing patterns"]
+```
+
+Validation, error handling, and security are never what gets cut.
+
+The reviewer walks the same questions, and reads every comment the change adds:
+
+| The reviewer flags | Example |
+|---|---|
+| Code that did not need writing | A duplicate helper, a new dependency for a few lines, an abstraction with one caller |
+| Behavior that is wrong or unproven | A hidden failure, a missing test, a check result the evidence contradicts |
+| Comments that mislead or say nothing | A comment that restates the next line, or describes what the code no longer does |
+
+Findings come back one per line, each with its fix. Illustrative, from reviewing the `discount-codes` change:
+
+```
+shop/discounts.py:14: 🟡 risk: subtotal_cents * 10 / 100 returns a float, and totals are integer cents. Use //.
+shop/discounts.py:9: 🔵 nit: comment restates the next line. Delete it.
+```
+
+When every checkpoint is committed, `/implement` finishes the task once:
+
+```mermaid
+flowchart TD
+    E{"End-to-end check from the spec passes?"} -->|no| Fx["Fix and rerun"] --> E
+    E -->|yes| Docs["Update the docs the change affects"]
+    Docs --> Au{"One final audit of the whole change"}
+    Au -->|fixes needed| F2["Fix, then review again"] --> Done
+    Au -->|PASS| Done["Report what changed and how it was proved"]
+```
+
+The audit runs once. Its fixes go back through review, not through a second audit.
+
+For significant work on a clean tree, `/implement` offers a [worktree](#worktrees).
+
+### Fix a bug with a known cause
 
 
-Use `/implement` for a straightforward fix with a known cause. It runs one checkpoint without a spec, including independent review and verification against the original failure. Use `atomic-debug` for unknown causes or `/atomic-plan` for open designs.
+Run `/implement` with the fix, for example `/implement fix ticket 1043: the refund email shows the order total instead of the refunded amount`. It runs one checkpoint, with review, and verifies against the original failure. If the cause is unknown, ask Claude to debug it; the `atomic-debug` skill leads. If the design is open, use `/atomic-plan`.
 
+### Hands-off
 
-### Hands-off: /autopilot
 
 ```
 /autopilot <task or issue number>
 ```
 
-`/autopilot` follows the planning and implementation workflows without routine approvals. It consults `atomic-strategist` when stuck and stops if the blocker remains. It follows your shipping instructions or opens a PR by default. Without a remote, it keeps the verified commits locally.
+For example, `/autopilot 12` takes GitHub issue #12, "Add a discount code to checkout", from plan to PR.
+
+`/autopilot` plans, implements, and ships without routine approval prompts. It asks a read-only strategist for help when stuck, and stops if the blocker remains. It fixes every review finding at the step that reports it. It follows your shipping instructions, or opens a PR by default. Without a remote it keeps the verified commits locally.
+
+### Editing by hand
 
 
-### Editing directly, outside any verb
+Edits made outside `/implement` skip the checkpoint loop. Before you call the work done, `atomic-verify` checks the claim against fresh evidence. Before a commit, the agent's instructions tell it to get an independent review of the exact change, unless it already has one.
 
-Editing outside an implementation command skips the checkpoint loop. `atomic-verify` gates a completion claim. Before a commit, an independent `atomic-reviewer` must pass the exact task-only patch unless it has already passed review.
-
-
-### What the loop costs
-
-Independent review and verification add work to each checkpoint. Agent model and effort are configurable per harness; see [Agents](agents.md). For small known-cause fixes, use a single checkpoint rather than a larger plan.
+### Cost
 
 
-## 3. Debug separately
+Review and verification add work to every checkpoint. You can set the model and effort of each agent: see [Agents](/reference/agents#model-and-effort).
 
 
-Use `atomic-debug` to investigate a bug or failing CI run. Once the cause is known, implement the fix and verify it against the original failure.
+## Ship
 
 
-## 4. Ship
+Ask for each Git action by name. A commit request is not a push; a PR is not a merge.
 
-Ask to commit, push, open a PR, squash, or merge. A request to commit does not authorize a push or merge. `/autopilot` opens or updates a PR by default; it merges only when requested. Before committing, the shipping workflow verifies the intended change and requires an independent review of the exact task-only patch unless that patch already passed review. Ad-hoc source and prompt changes also follow `/implement`'s scan-driven documentation and baseline rules.
+```mermaid
+flowchart TD
+    A["You ask: commit / PR / merge"] --> I["Inspect branch, base, and uncommitted work"]
+    I --> Rv{"Exact change already reviewed?"}
+    Rv -->|no| Rr["Independent reviewer passes it first"] --> St
+    Rv -->|yes| St["Stage only this task's changes"]
+    St --> Do["Commit / push / open PR<br/>(only what you asked for)"]
+    Do --> Ck["Read back the result:<br/>SHA, PR URL and state, merge result"]
+```
+
+"Pushed" comes with the remote commit; "merged" with the PR's URL and state.
+
+### Commit and PR messages
 
 
-## 5. Track what's deferred
+| | Bad | Good |
+|---|---|---|
+| Subject | `added discount code support to the checkout route` | `feat(checkout): add discount codes` |
+| PR title | `Discount codes` | `feat(checkout): add discount codes` |
+| Body | File list, test plan, how it was built | Why it was needed; anything a reviewer would flag |
+| Trailer | `Co-Authored-By: Claude` | none |
+
+The PR title needs the `type:` prefix: a squash merge makes it the commit on your base branch, and release tools read only that line.
+
+### Proof of work
+
+
+Every PR shows its result:
+
+| The change… | The PR shows |
+|---|---|
+| Has a visible surface (UI, docs page, terminal output) | A screenshot. A video when the change is an interaction, animation, or multi-step flow |
+| Fixes something visible | **Before** and **After**, captured from the base branch and from the branch |
+| Has no visible surface | The command that exercises it and its output, in a code block |
+
+Proof goes below the PR text, one labeled line per state:
+
+```markdown
+**Before**
+
+![POST /checkout with SPRING10 ignores the code and charges 4400](tmp/shots/checkout-before.png)
+
+**After**
+
+![POST /checkout with SPRING10 returns discount 440 and total 3960](tmp/shots/checkout-after.png)
+```
+
+Paths are local files. Captions say what the reader sees.
+
+### Upload screenshots and videos
+
+
+Atomic uploads the files when it opens the PR. By [host](/reference/concepts#workflow-preferences):
+
+| Host | How media is attached |
+|---|---|
+| GitHub | `gh pr create --attach '<path>#<caption>'`, or `gh pr edit <number> --attach …` on an open PR. Needs a `gh` whose `gh pr create --help` lists `--attach`, and push access to the base repository. Images up to 10 MB; videos (`.mp4`, `.mov`, `.webm`) up to 10 MB on a free plan or 100 MB on a paid one |
+| GitLab | `glab` cannot attach. Atomic uploads through the project uploads API and pastes the returned Markdown into the description |
+| Codeberg | `tea` cannot attach. Atomic uploads to the PR's issue assets and links the returned URL |
+| Bitbucket | Not supported. The image is described in text, or linked from somewhere else |
+
+Failed upload after the PR exists → attached to that PR, not a new one. No upload available → image links left out, and you're told.
+
+
+## Track what you defer
+
 
 ```
+/follow-up <text>
 /follow-up review
 ```
 
-`/follow-up review` walks through stale project follow-ups and lets you extend, close, or promote each entry.
+`/follow-up` records work you are postponing in your issue tracker, or in a local ledger when the tracker cannot take it. `/follow-up review` walks the stale entries so you can extend, close, or promote each one. Where items go is set by [workflow preferences](/reference/concepts#workflow-preferences).
 
 
-## 6. Retrospective
+## Learn from the session
+
 
 ```
 /retro
+/retro <focus>
 ```
 
-`/retro` reviews the current session for friction and proposes changes for you to approve. Give it a focus to narrow the review. Ask separately to review past sessions or check whether earlier approved changes are still in place. See [Retro](retro.md).
+`/retro` reviews the current session for friction and proposes changes. It applies only the ones you approve. Reviewing past sessions is opt-in. See [Retro](/reference/retro).
 
 
-## Lost? Start with the router
-
-```
-/atomic-help
-/atomic-help tour
-```
-
-`/atomic-help` uses your request and relevant repo state to recommend one next action. If the goal is unclear, it asks one question. Use `/atomic-help tour` for a short walkthrough.
+## Worktrees
 
 
-## What runs before committing
+A worktree is a second checkout on its own branch in another folder, so parallel work does not collide. Under Claude Code it defaults to `.claude/worktrees/<branch>/`. Under OMP and Codex it defaults to `<state-root>/worktrees/<branch>/`. Set the `worktrees` [preference](/reference/concepts#workflow-preferences) to another path or `off`; `atomic where --json` prints the folder in use. `/autopilot` uses a worktree, and `/cleanup` retires it after protecting uncommitted or unpushed changes.
 
 
-Scan and diff before updating affected docs. The final audit sees those updates. If audit fixes change scope, rescan against the original baseline and checkpoint-review the fixes without rerunning the audit. Accept the new scan only after the required docs pass review. Ad-hoc source and prompt commits use the same documentation and baseline rules.
+## The scratchpad
+
+
+Each task gets a scratchpad bundle that carries notes between subagents. You rarely touch it, and `atomic scratchpad` manages it (`new`, `path`, `list`, `archive`). Unresolved review findings are triaged at the end; anything deferred becomes a follow-up. File layout: [conventions](/reference/conventions).

@@ -218,8 +218,8 @@ func TestRunClaudeUninstall_ProducesPrompt(t *testing.T) {
 	if prompt == "" {
 		t.Fatal("expected non-empty prompt, got empty string")
 	}
-	if !strings.Contains(prompt, "## Atomic Claude Uninstall") {
-		t.Errorf("prompt missing '## Atomic Claude Uninstall'")
+	if !strings.Contains(prompt, "## Atomic Uninstall") {
+		t.Errorf("prompt missing '## Atomic Uninstall'")
 	}
 	if !strings.Contains(prompt, "atomic-builder.md") {
 		t.Errorf("prompt missing 'atomic-builder.md'")

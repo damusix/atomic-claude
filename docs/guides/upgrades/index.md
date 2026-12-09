@@ -1,37 +1,40 @@
 # Upgrade Atomic
 
-Check your installed version with `atomic --version`, then choose the path that starts with your version before running an update:
+
+Run `atomic --version`, then pick your row before updating:
 
 | Installed version | Path |
 |---|---|
-| 6.10 | [Upgrade from 6 to 7](./6-to-7.md), then [7 to 8](./7-to-8.md) |
-| 7.x | [Upgrade from 7 to 8](./7-to-8.md) |
-| 8.x | Follow the routine update guidance below |
+| 6.10 | [6 to 7](./6-to-7.md), then [7 to 8](./7-to-8.md) |
+| 7.x | [7 to 8](./7-to-8.md) |
+| 8.x | [Routine updates](#routine-updates) below |
 
 New to Atomic? Use the [install guide](../install.md).
 
 ## Routine updates
 
+
 ```bash
 atomic update
 ```
 
-The updater swaps the verified binary, converges enrolled harness targets using the new binary, runs registered migrations, and reports health-check results. It does not enroll new harnesses, except for one-time adoption of a qualifying legacy Claude install. Convergence restores adapter defaults: for Claude, a missing session-start hook or output style is restored. Managed artifacts changed by hand are backed up before replacement or removal under `~/.atomic/backups/<operation>/`; use personal files or supported configuration for custom behavior. Unrelated files, personal steering text, model overrides, and hook trust settings are not overwritten.
+The updater replaces the binary, refreshes the harnesses you already enrolled, runs migrations, and runs a health check. It does not enroll new harnesses (the one exception is a one-time adoption of a legacy Claude install). Files in your harness that Atomic manages are restored to the shipped version, with a backup under `~/.atomic/backups/<operation>/`; put custom behavior in your own files or supported config. Your personal steering text, model overrides, and hook trust settings are left alone.
 
 | Option | Effect |
 |---|---|
 | `--check` | Check for an update without downloading |
-| `--pre` / `--channel prerelease` | Select the latest pre-release for this run |
-| `--channel stable` | Select stable for this run |
+| `--pre` / `--channel prerelease` | Use the latest pre-release for this run |
+| `--channel stable` | Use stable for this run |
 | `--no-doctor` | Skip the health check |
-| `--skip-claude-update` | Skip target adoption and convergence, not separate migrations |
-| `--force` | Take over an update lock known to be stale; checksum verification still applies |
+| `--skip-claude-update` | Skip refreshing harness targets; migrations still run |
+| `--force` | Take over an update lock you know is stale |
 
-An update lock older than ten minutes is taken over automatically. To converge enrolled targets after skipping convergence, run `atomic harness repair`. If first-time adoption was skipped, run `atomic update` without the flag instead; repair only reaches enrolled targets. If an update reports a blocked adoption, resolve the named file and retry. See [harness lifecycle](/reference/harness-lifecycle) for recovery and ownership details.
+Locks older than ten minutes are taken over automatically. If you skipped the refresh, run `atomic harness repair`. If an update reports a blocked adoption, fix the file it names and rerun. See [harness lifecycle](/reference/harness-lifecycle) for recovery.
 
 ## Pre-releases
 
-`atomic update --pre` tracks the newest `next` pre-release, even when its version is lower than the installed stable release. The stable channel only moves forward. Set a persistent channel or update preferences with:
+
+`atomic update --pre` tracks the newest `next` pre-release, even when its version is lower than your stable one. The stable channel only moves forward. To change the default:
 
 ```bash
 atomic config set update.channel prerelease
@@ -41,9 +44,12 @@ atomic config set update.stage false          # check without pre-downloading
 atomic config set update.run_doctor false     # disable the post-update health check
 ```
 
-The default channel is stable. Background checks and staging are enabled by default. A channel flag applies to one run.
+The default is stable, with background checks and staging on. A channel flag applies to one run.
 
-To return to an older stable version, unset `update.channel`. The installer skips a binary it considers current or newer, so install the chosen release into an empty directory first:
+### Go back to an older stable version
+
+
+Unset `update.channel`, then install the release you want into an empty directory, because the installer skips a binary it considers current or newer:
 
 ```bash
 dir=$(mktemp -d)
@@ -51,11 +57,12 @@ curl -fsSL https://raw.githubusercontent.com/damusix/atomic-claude/main/install.
 "$dir/atomic" --version
 ```
 
-Replace `v8.0.1` with your chosen release. Once the version matches, use `command -v atomic` to locate your active binary and replace it with the verified copy. Replacing the binary does not undo migrations or restore earlier harness files; consult the rollback section of the guide for the major version you are leaving.
+Replace `v8.0.1` with your release. Find your active binary with `command -v atomic` and replace it with the verified copy. This does not undo migrations or restore earlier harness files; see the "Return to" section of the guide for the major version you are leaving.
 
 ## Migrations and repository state
 
-`atomic update` runs registered versioned transforms after target convergence. It also runs `atomic state migrate` once when invoked inside a repository. These are separate from legacy harness adoption:
+
+`atomic update` runs versioned migrations after refreshing harnesses, and runs `atomic state migrate` once when you run it inside a repository. To run any step yourself:
 
 | Operation | Manual command |
 |---|---|
@@ -66,4 +73,4 @@ Replace `v8.0.1` with your chosen release. Once the version matches, use `comman
 | Run repository transforms | `atomic migrate --repo <path>` |
 | Run transforms across a realm's Atomic repositories, prompting per repository | `atomic migrate --realm <path>` |
 
-`atomic migrate` does not adopt an installation or move repository state. `atomic doctor` suggests it when the binary is newer than the recorded install version, except for development builds. The [state root resolution order](/reference/concepts#state-root-resolution-order) explains custom locations. For Claude repository steering defaults and overrides, see [`atomic.toml`](/reference/atomic-toml#steering-claude).
+`atomic migrate` does not adopt an install or move repository state. `atomic doctor` suggests it when the binary is newer than the recorded install version. Custom state locations: [state root resolution order](/reference/concepts#state-root-resolution-order). Claude steering defaults: [`atomic.toml`](/reference/atomic-toml#steering-claude).

@@ -205,7 +205,53 @@ flowchart TD
 
 `ResolveSteeringMode(home, root)` also errors when either config cannot be read; an empty `home` skips the user rung. `atomic config set steering.claude ""` is refused in favor of `unset`, and `Resolved` shows `loader` when the key is unset. Callers include doctor, the wiki and realm code-index writers, the Claude migration, and `convergeSteeringMode` in [`atomic/cmd/atomic/cmd_steering.go`](../../atomic/cmd/atomic/cmd_steering.go), which `atomic repo init` runs on its root (an error fails the verb) and `atomic update` runs after a swap. Converting the files on disk from one mode to another belongs to the harness domain; see [`docs/wiki/harness.md`](harness.md).
 
+### Repo config file (`atomic.toml`)
+
+
+`<state-root>/atomic.toml` is the committed, repo-scoped config, read by `config.LoadRepoConfig`. The public page is [`docs/reference/atomic-toml.md`](../reference/atomic-toml.md); this section holds the contracts it no longer spells out.
+
+| Table | Reader | Notes |
+|-------|--------|-------|
+| `scope` | `where`, wiki and repo discovery | `repo` or `realm`. A marker naming the other kind is skipped, not an error. Discovery walks up to the filesystem root and crosses `.git` boundaries because a realm root sits above its repos. |
+| `[code] ignore` | `config.NewIgnoreMatcher` | Exclude-only globs, no negation. A slash in the pattern matches the full repo-relative path; no slash matches the basename at any depth; a leading `./` is stripped; a trailing-slash-only pattern (`build/`) matches nothing. An invalid pattern warns and is dropped. Newly ignored files leave the index through the normal prune on `code index` / `code sync`. |
+| `[scan] ignore`, `[scan] generated` | `config.ScanGlobs` | Same matching rules. `ignore` removes a path from the tree; `generated` keeps it, marked, and the inferrer skips it for domain content. A repo with no `[scan]` table still reads `.signalsignore`. Once a `[scan]` table exists it wins as a whole table, including the old file's `+` lines. `atomic update` and `atomic migrate --repo` fold `.signalsignore` into `[scan]` and delete it (`steps_scanignore.go`). |
+| `[comments] max_lines` | `config.ResolveMaxLines` | Default 2. A value under 1 warns and resolves to 2. |
+| `[repl] idle_timeout` | `repl` | Go duration, repo then user then `1h`. |
+| `[steering] claude` | `ResolveSteeringMode` | See the previous section. |
+| `[realm] repos` | `wiki.declaredRoots` | Realm root only. Matching and warnings below. |
+| `[serve] schema` | `serve.computeCapabilities` | Three-state `*bool`: set forces the Schema view (capabilities source `config`); unset probes members' indexes for SQL objects (source `detected`). |
+
+Agent overrides (`<harness>.agents.<name>`) are user-scope only. They live in `~/.atomic/config.toml`, and each entry must be a table; a scalar is a parse error.
+
+Loading is lenient: an absent file is an empty config, an unknown key warns and the rest loads, an invalid glob is dropped with a warning, and malformed TOML returns an error that the caller degrades on. Doctor category 13 (`repo-config`) reports on it and never fails.
+
+**Realm member declaration.** Without `[realm] repos` the realm walk covers the whole root. An entry matching `.`, an empty list, or a malformed file also falls back to the whole root. Entries are doublestar globs over the realm root:
+
+- A directory matched twice is walked once. A match nested inside another match is dropped, and the outer walk covers it only to the first repo, so `["solo", "solo/inner"]` records `solo` alone.
+- A match no other match contains is a root even inside a member repo, so `["solo/pkg"]` alone walks `solo/pkg` and records the repos below it.
+- A match that is the realm's `wiki/`, sits under it, or is or sits under a skipped folder (`node_modules`, `dist`, `build`, `target`, `vendor`, `tmp`, `.worktrees`, `.git`) is dropped without a warning.
+- A wildcard never descends into a symbolic link. A link named before the first wildcard is followed, and every hit through it warns and is skipped.
+- `**` expands by reading every folder under the pattern's fixed prefix on each `scan` and `stale` (and every 30s under `atomic serve`), so a fixed-depth `*` is cheaper.
+- `*` matches files too; a trailing `/` restricts it to directories.
+- All entry problems are stderr warnings of the form `atomic wiki scan: warning: [realm] repos entry "<entry>" <problem> (realm root <root>); fix or remove it in <path>`. They never change stdout, `DRIFT` lines, or the exit code. A malformed or wrongly typed file warns, then `ignoring [realm] repos and scanning all of <root>`.
+
+| Problem | Warning text (`atomic/internal/wiki/wiki.go`) |
+|---------|------------------------------------------------|
+| Matches nothing | `matches nothing` |
+| Match is a file | `matches <path>, which is not a directory`; for a glob also `end the pattern with "/" to match directories only` |
+| Match is a symbolic link | `matches <path>, which is a symbolic link; declare the real path inside the realm root` |
+| Path passes through a link | `matches <path>, which passes through the symbolic link <link>; ...` |
+| Absolute or leaves the root | `must stay inside the realm root` |
+| Invalid glob | `is not a valid pattern` |
+| Empty entry | `is empty` |
+| Unreadable match | `matches <path>, which could not be read: <error>` |
+| Several hits of one kind | one warning per kind with a count and the first hit: `matches N files, not directories (first: ...)`, `matches N paths through symbolic links (first: ...)`, `matches N paths that could not be read (first: ...)` |
+| `repos = []` | `[realm] repos is empty; scanning all of <root>` |
+| Misspelled key | `config: unknown key "realm.repo" (ignored)` |
+
+
 ### Scratchpad bundles
+
 
 One bundle per slug carries a task's state across commands. `scratchpad new` is additive, so a later phase extends the bundle instead of creating a dated sibling.
 

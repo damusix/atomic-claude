@@ -1,180 +1,289 @@
-# Repo wiki
-
-Use `/refresh-wiki` in a repository to update its `docs/wiki/` pages. For research, notes, or tickets shared across projects, use [realm capture buckets](/reference/realm-wiki).
-
-A repo wiki is [context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) for one project: its working knowledge, kept as files the agent reads rather than facts you re-type each session. Instead of hallucinating build commands or inventing framework conventions, Claude reads two files that describe what is actually in the repo.
-
-Run `/refresh-wiki` to generate or update them:
-
-- **`docs/wiki/scan.md`** — machine-generated facts: directory tree, manifests, languages, lockfile presence.
-- **`docs/wiki/index.md`** — inferred meaning: framework, build/test/lint commands, architectural style, domain index. Written by the `atomic-wiki-inferrer` agent.
-
-Both are committed, but only `index.md` auto-loads into sessions via an `@`-ref. `scan.md` can run to thousands of lines on a large repo, so the inferrer reads it on demand instead.
-
-`index.md` and the domain pages carry no count of things in the repo. They record structure, contracts, and coupling; counts of the current tree stay in `scan.md`, so the authored pages do not churn and parallel branches do not collide on them.
+# Repo wikis
 
 
-## The pipeline
+A repo wiki is a set of Markdown pages that `/refresh-wiki` generates under `docs/wiki/` in your repository. Together they map the codebase: what each part does, where its code lives, how to build and test it. The agent reads that short map at the start of a session instead of exploring the repo again, so it does not guess build commands or invent conventions. A *repo* here is one Git project; research and notes that span projects belong to a [realm](/reference/realm-wiki) instead.
 
-Deterministic code writes the facts, the model writes the meaning, and code links the result. Steering overrides the model's inference, never the scan:
 
-```mermaid
-flowchart LR
-    accTitle: Repo wiki pipeline
-    accDescr: The scan writes facts to docs/wiki/scan.md. The inferrer reads the scan and any steering, and produces linked wiki pages.
-    scan["atomic signals scan"] --> sub[("docs/wiki/scan.md")]
-    sub --> inf["atomic-wiki-inferrer"]
-    steer["docs/wiki/AGENTS.md steering"] -. overrides inference .-> inf
-    graphdb[("atomic.db import/call edges")] -.-> inf
-    inf --> pages["docs/wiki/index.md + domain pages"]
-    pages --> link["atomic signals linkify"]
+## What it generates
+
+
+Run `/setup-wiki` once to prepare the repo, then `/refresh-wiki` to write the pages. The examples on this page show the wiki of `shop-api`, the example repo of the fictional Acme Coffee shop, in the format `/refresh-wiki` produces:
+
+```text
+shop-api/
+├── docs/wiki/
+│   ├── index.md        the router: what the repo is, plus a table of domains
+│   ├── checkout.md     one page per domain (a domain is one functional area)
+│   ├── payments.md
+│   ├── data-model.md
+│   └── scan.md         raw facts from a scan, read on demand
+└── .atomic/rules/wiki/
+    ├── checkout.md     one pointer card per domain
+    ├── payments.md
+    └── data-model.md
 ```
 
-Use `docs/wiki/CLAUDE.md` to steer inference when the repo needs it.
+Commit all of it. The router, `docs/wiki/index.md`, tells the agent what the repo is and which domain page to read for which task. This is its domain table:
 
-The writer also receives the domain's `docs/design/` files and redraws every current-architecture diagram in them against source into the domain page, dropping one whose nodes no longer resolve and reporting it as a concern.
+```markdown
+## Domains
 
-`/refresh-wiki` refreshes repo pages on request. Implementation also updates affected pages when its scan and task diff show that source changed.
+| Domain | Start here | What it does | Detail |
+|--------|-----------|--------------|--------|
+| checkout | [`shop/orders.py`](../../shop/orders.py) | Carts, cart totals, and turning a cart into a paid order; the HTTP routes and the command line. | [`docs/wiki/checkout.md`](checkout.md) |
+| payments | [`shop/payments.py`](../../shop/payments.py) | Charging and crediting a card, refunds, and the refund email. | [`docs/wiki/payments.md`](payments.md) |
+| data-model | [`db/schema.sql`](../../db/schema.sql) | The five tables, every SQL string, and the stock file. | [`docs/wiki/data-model.md`](data-model.md) |
+```
 
-::: tip The CLI verb is still called `signals`
-`atomic signals scan|show|stale|diff|linkify` is the deterministic half of this pipeline, and it writes `docs/wiki/scan.md`. The verb keeps its original name from before repo-scope context and the cross-repo wiki were unified into one concept. `/refresh-wiki` calls it for you; you rarely invoke it directly.
-:::
+A domain page, `docs/wiki/checkout.md`, opens like this:
 
-The inferrer writes backtick paths from the repo root. `atomic signals linkify` turns paths that match their exact spelling on disk into links relative to the Markdown file. Missing paths and spelling mismatches stay plain code. Re-running preserves existing links, so remove any wrong-case link from an earlier run by hand.
+```markdown
+---
+type: Domain
+description: Carts, cart totals and place_order, reached from the HTTP routes and the command line.
+tags: [orders, cart, http]
+---
 
-Implementation scans into a separate directory. It replaces `docs/wiki/scan.md` only after the required documentation passes review, so a blocked update does not erase the drift.
+# checkout
 
-Open `docs/wiki/` in Obsidian, a Markdown server, or `atomic serve` to follow links from the router to domain pages and source files. A Markdown link stays inert until something reads it; `linkify` does not generate `@`-references.
+## What it does
+
+Turns what a customer wants into a paid order. A cart is a set of SKUs and quantities held in memory per customer; pricing comes from [`shop/catalog.py`](../../shop/catalog.py) and availability from [`data/stock.csv`](../../data/stock.csv). …
+
+Totals are integer cents everywhere. `GET /cart` returns `total` in cents and the storefront divides by 100 to display it.
+
+…
+
+## Where it lives
+
+| Path | Responsibility |
+|------|----------------|
+| [`shop/orders.py`](../../shop/orders.py) | `add_to_cart`, `cart_items`, `cart_total`, `place_order`, and the in-memory `CARTS` store |
+| [`shop/app.py`](../../shop/app.py) | Flask routes `GET /cart`, `POST /checkout`, `POST /refunds`; the only file that imports Flask |
+…
+```
+
+Each page says what the domain does, how it works, where its code lives, and what breaks it. The pages record structure, contracts and coupling, not counts of things, so they do not churn and parallel branches do not collide. Counts stay in `scan.md`.
 
 
-## Pointer rules
+## How wiki pages reach a session
 
-`/refresh-wiki` also writes one path-scoped rule file per domain to `<state-root>/rules/wiki/<domain>.md`, which is `.atomic/rules/wiki/` under the default state root ([resolution order](/reference/concepts#state-root-resolution-order)). Claude Code reads the cards through the committed `.claude/rules/atomic -> ../../.atomic/rules` link. The harness's own `paths:` frontmatter injects a card into context the moment a session touches a file in that domain, so the domain's wiki page reaches the session without loading any wiki content by default.
+
+```mermaid
+flowchart TD
+    accTitle: How wiki pages reach a session
+    accDescr: The router loads at session start. A pointer card loads when a file matches its paths and points to the domain page.
+    start(["Session starts"]) --> router["index.md loads via @-reference"]
+    edit(["Agent touches a matching file"]) --> card["Pointer card is injected"]
+    card --> page["Agent opens the domain page"]
+```
+
+Only the router loads every session. Domain pages load when a task reaches them.
+
+Besides the `index.md` reference, `/refresh-wiki` writes one small rule file per domain, a pointer card, at `<state-root>/rules/wiki/<domain>.md` (`.atomic/rules/wiki/` by default). A card lists the domain's source globs and points to its wiki page. In Claude Code, when a session touches a file that matches, the harness injects the card, and the agent opens the page. Nothing from the wiki loads until then.
 
 ```markdown
 ---
 # generated by /refresh-wiki — do not hand-edit; regenerated every refresh
+description: "Domain: checkout. Carts, cart totals, and turning a cart into a paid order; the HTTP routes and the command line."
+globs:
+  - "shop/orders.py"
+  - "shop/app.py"
+  - "shop/cli.py"
+  - "shop/catalog.py"
+  - "shop/stock.py"
+  - "tests/test_orders.py"
 paths:
-  - "atomic/internal/signals/**"
-  - "context/agents/atomic-wiki-inferrer.md"
+  - "shop/orders.py"
+  - "shop/app.py"
+  - "shop/cli.py"
+  - "shop/catalog.py"
+  - "shop/stock.py"
+  - "tests/test_orders.py"
 ---
 
-Domain: signals. Scan, infer, and wire the project context Claude loads each session.
+Domain: checkout. Carts, cart totals, and turning a cart into a paid order; the HTTP routes and the command line.
 
 Map:
-  - docs/wiki/signals.md
-Contracts:
-  - docs/spec/signals-refresh-timing.md
-  - docs/spec/signals-workflow.md
-References:
-  - docs/reference/repo-wiki.md
+  - docs/wiki/checkout.md
 
 Consult the map before changing behavior here. Behavior changes stale the pages above. Renames or removals stale mentions beyond them: grep the old name across docs/ before shipping.
 ```
 
-- **Frontmatter** — `paths:` globs, derived only from that domain's own source paths (never from a page's `## Where it lives` table), and a generated-marker YAML comment. The marker sits in frontmatter, not the body, because the harness strips frontmatter from injection and the body re-injects on every matching read.
-- **Body** — the router's one-line domain description, then a typed pointer index: `Map:` (exactly one link, to the domain's wiki page), plus whichever of `Business:`, `Contracts:`, `References:`, `Guides:`, `Research:`, `Designs:`, `Related:` have a link, each checked to exist on disk and sorted by path. A fixed closing line ends every card verbatim, and the body caps at twelve links so an unchanged domain regenerates byte-identical.
-- **One entry per line** — every collection is a label with its entries nested beneath it, in the frontmatter and the body alike, so adding one glob or one doc is a one-line diff. A card is rewritten whenever its domain is re-dispatched, which makes its diff the thing people actually read; a flow-style array rewraps and reports the whole line as changed.
+This is `.atomic/rules/wiki/checkout.md`. Editing `shop/orders.py` or `shop/app.py` in a Claude Code session injects it, and the agent then opens `docs/wiki/checkout.md`.
 
-The [output reference](https://github.com/damusix/atomic-claude/blob/main/context/skills/atomic-wiki/references/repo-output.md) defines pointer card formats. The [refresh workflow](https://github.com/damusix/atomic-claude/blob/main/context/skills/atomic-wiki/references/repo.md) defines which cards are published.
-
-**Where they live.** `<state-root>/rules/wiki/<domain>.md`. Resolve the state root with `atomic where --json`; older CLI versions use `.claude`. After publishing cards, `atomic wiki init --scope repo` projects them to enrolled harnesses on CLI versions that support projections. Edit source or wiki pages instead of the generated cards.
-
-**When they regenerate.** Every `/refresh-wiki` run. A repo whose wiki predates pointer cards gets a bootstrap run instead: cards for every domain, regardless of scope, once each domain has a partition-derived `<source_paths>` block to build globs from. After that first set exists, a full run rewrites every domain's card; an incremental run rewrites only the cards of the domains it re-dispatched, since only those had their source paths recomputed. Either way, a card whose domain no longer exists in the router table is deleted.
-
-In Claude Code, use the card delivered for a matching file and open the wiki page it names. In a harness that does not inject repo cards, read the wiki index and matching page explicitly. Give delegated agents the same pointers.
-
-Manual refresh reports which cards changed. Implementation maintenance checks affected cards when paths or ownership change.
-
-**Ignore rules.** The workflow checks whether Git ignores the canonical cards. If a repo-local rule hides cards stored in the repo, it adds negations for the card directory and its contents. Keep repo-owned projection links; leave generated OMP copies for external state roots out of commits.
-
-::: tip Doctor validation is deferred
-Cards are fully pipeline-owned, so today the only guarantee of correctness is "was regenerated recently." A doctor check that validates card/domain parity between refreshes is tracked as a follow-up.
-:::
+- Cards are generated. Edit the source or the wiki page, not the card.
+- Claude Code reads them through the committed `.claude/rules/atomic` link, which `atomic wiki init --scope repo` maintains.
+- In a harness that does not inject repo cards, read `docs/wiki/index.md` and the matching page yourself, and give delegated agents the same paths.
+- Find the state root with `atomic where --json`.
 
 
-## Steering the inferrer
-
-The inferrer makes its best guess from the scan, but it can get things wrong — especially with monorepos, polyglot projects, or unconventional naming.
-
-Edit `docs/wiki/AGENTS.md` in shared steering modes or `docs/wiki/CLAUDE.md` in Claude-only mode. `/refresh-wiki` reads the active file before inferring domains. The root instructions reference the wiki index, not the inference steering file.
+## How staleness is detected
 
 
-### When to use steering
+`scan.md` is the committed snapshot of the repo: directory tree, manifests, languages. A scan is deterministic code, so running it again on an unchanged repo gives the same file.
 
-- The inferrer detected the wrong framework
-- You have git submodules and want the inferrer to treat the repo as one project
-- Two directories are one logical domain but got split
-- A directory looks like a domain but is generated code or vendored
-- The inferrer guessed the wrong build or test command
-- You want to exclude paths from domain classification
+```mermaid
+flowchart TD
+    accTitle: Staleness check
+    accDescr: A fresh scan is compared with the committed scan. A difference means the pages may be out of date.
+    a["atomic signals stale"] --> b["Run a fresh scan in scratch"]
+    b --> c{"Same as scan.md?"}
+    c -->|"Yes, exit 0"| d(["Fresh"])
+    c -->|"No, exit 1"| e(["Stale: run /refresh-wiki"])
+```
 
+When the repo has not changed since the last refresh, the command prints nothing and exits 0:
 
-### Format
+```text
+$ atomic signals stale
+$ echo $?
+0
+```
 
-Plain markdown. No required structure — the inferrer reads it as natural language. Headings help organize:
+Now Sam adds `shop/discounts.py`, the first file of the discount-codes feature. The committed `scan.md` no longer matches the repo:
 
-```markdown
-# Signals steering
+```text
+$ atomic signals stale
+signals: STALE — a fresh scan would change the deterministic snapshot (~5 lines)
+→ refresh required; dispatch atomic-wiki-inferrer. do not skip.
+$ echo $?
+1
+```
 
-## Framework
-This is a NestJS monorepo managed by Turborepo.
+| Command | Does |
+|---------|------|
+| `atomic signals stale` | Exit 0 fresh, 1 stale, 2 error. |
+| `atomic signals diff` | Prints the unified diff of `docs/wiki/scan.md` after a scan: in a Git repo, the working copy against the last commit. Exit 1 when there is a diff. |
+| `atomic signals scan` | Writes `docs/wiki/scan.md`. Prints nothing. |
+| `atomic signals show` | Prints `docs/wiki/scan.md`. |
+| `atomic signals linkify` | Turns path mentions in the pages into links. |
 
-## Project structure
-This repo uses git submodules. Treat the root as one project.
-Do not recurse into submodules or create domains for them.
+`/refresh-wiki` calls these for you. It replaces `scan.md` only after the rewritten pages pass review. `/implement` also updates affected pages when its scan and diff show source changed. Here is what `scan` and `diff` show for the new file:
 
-## Domains
-- src/billing/ and src/payments/ are one domain ("payments")
-- src/internal-tools/ is scratch code, not a real domain
-- packages/ contains shared libraries — one domain, not one per package
+```text
+$ atomic signals scan
+$ atomic signals diff
+diff --git a/docs/wiki/scan.md b/docs/wiki/scan.md
+index b7ad651..f6429c1 100644
+--- a/docs/wiki/scan.md
++++ b/docs/wiki/scan.md
+@@ -7,12 +7,13 @@
+ │   └── stock.csv (978d38f, 7L, 207ch, 207B)
+ ├── db/ (1)
+ │   └── schema.sql (f1d7d18, 44L, 1530ch, 1530B)
+-├── shop/ (10)
++├── shop/ (11)
+ │   ├── __init__.py (e0ea7e6, 1L, 64ch, 64B)
+ │   ├── app.py (28f5b82, 31L, 851ch, 851B)
+ │   ├── catalog.py (b2f3528, 17L, 367ch, 367B)
+ │   ├── cli.py (7dd9e93, 22L, 741ch, 741B)
+ │   ├── db.py (8f9b7e9, 66L, 2473ch, 2473B)
++│   ├── discounts.py (75108fa, 5L, 193ch, 193B)
+ │   ├── money.py (979fb3c, 7L, 226ch, 226B)
+ │   ├── orders.py (880d597, 36L, 1060ch, 1060B)
+ │   ├── payments.py (389b65a, 17L, 634ch, 634B)
+@@ -33,6 +34,6 @@
 
-## Build
-- Build: pnpm turbo build
-- Test: pnpm test:ci (not pnpm test — that starts watch mode)
-- Lint: pnpm lint
+ ## Languages
 
-## Ignore for domains
-- vendor/
-- .git/modules/
+-- Python: 305 LOC (84%), 13 files (86%)
++- Python: 310 LOC (84%), 14 files (87%)
+ - Markdown: 43 LOC (11%), 1 file (6%)
+ - TOML: 12 LOC (3%), 1 file (6%)
 ```
 
 
-### How it works
-
-The steering file is the dotted input in the pipeline above. Two rules govern it: steering beats inference — if steering says "this is NestJS", the inferrer writes NestJS regardless of what `package.json` implies — and changes take effect on the next `/refresh-wiki`, with no registration step.
+## How a refresh works
 
 
-### Bootstrap
+```mermaid
+flowchart TD
+    accTitle: Repo wiki pipeline
+    accDescr: A scan writes facts. The inferrer reads them with your steering file and writes wiki pages, then links are added.
+    scan["atomic signals scan"] --> facts[("docs/wiki/scan.md")]
+    facts --> inf["atomic-wiki-inferrer agent"]
+    steer["steering file"] --> inf
+    inf --> pages["index.md + domain pages"]
+    pages --> link["atomic signals linkify"]
+```
 
-`/setup-wiki` scaffolds the active steering file when it does not exist. Uncomment and edit the sections you need.
+Code writes the facts, the model writes the meaning, and code turns file paths into links. The pages cite paths from the repo root; `linkify` links the ones that exist. Open `docs/wiki/` in Obsidian, a Markdown server, or [`atomic serve`](/reference/serve) to follow them.
 
-The file is committed along with the rest of `docs/wiki/`.
+`/setup-wiki` audits the repo and proposes missing pieces (state folders, root steering file, `docs/` folders, session hook, wiki steering file) and applies only the ones you approve. `/refresh-wiki` then writes the wiki.
 
 
-## Excluding files from the scan
+## Steer the inference
 
-A separate mechanism from steering. The `[scan]` table in `<state-root>/atomic.toml` (`.atomic/atomic.toml` by default) controls which files the deterministic scan sees.
 
-The scan already starts from tracked files plus untracked files not covered by `.gitignore`, so anything gitignored is excluded before this runs. `[scan]` is for *committed* paths you still want dropped or flagged. Two lists, because there are two different outcomes:
+The inferrer can guess wrong on monorepos, polyglot projects or unusual layouts. Tell it in the steering file: `docs/wiki/AGENTS.md`, or `docs/wiki/CLAUDE.md` when your repo uses Claude-only [steering](/reference/concepts#steering). `/refresh-wiki` creates it if missing, and `/setup-wiki` scaffolds it. Edit it and run `/refresh-wiki` again; there is no registration step.
 
-| Key | What happens | Use for |
-|-----|--------------|---------|
-| `ignore` | fully excluded — the path never appears in the tree | vendored deps, checked-in fixtures, large data files |
-| `generated` | stays in the tree, marked, and the inferrer skips its content | build output, protobuf output, lockfiles |
+Use it when:
+
+- The inferrer picked the wrong framework, or the wrong build or test command.
+- Two directories are one domain, or one directory is really generated or vendored code.
+- You have git submodules and want the repo treated as one project.
+
+Write plain Markdown; there is no required structure.
+
+```markdown
+# shop-api steering
+
+## Framework
+Python 3.10 or newer. Flask is imported only in shop/app.py; everything else is plain Python.
+
+## Domains
+- shop/orders.py, shop/catalog.py and shop/stock.py are one domain ("checkout")
+- shop/money.py belongs to the "payments" domain
+
+## Build
+- Test: python3 -m unittest (no install needed)
+
+## Ignore for domains
+- __pycache__/
+```
+
+Steering beats inference: if it says the test command is `python3 -m unittest`, the wiki says so whatever the manifests imply. It does not change the scan itself.
+
+
+## Control what the scan sees
+
+
+The scan starts from tracked files plus untracked files that `.gitignore` does not cover. For *committed* paths you want dropped or flagged, use the `[scan]` table in `.atomic/atomic.toml` ([state root](/reference/concepts#state-root) default):
+
+| Key | Effect | Use for |
+|-----|--------|---------|
+| `ignore` | The path never appears in the scan. | Vendored deps, fixtures, large data files. |
+| `generated` | The path stays in the tree, marked, and the inferrer skips its content. | Build output, protobuf output, lockfiles. |
 
 ```toml
 [scan]
-ignore = ["fixtures/large-dataset.json", "third_party/**"]
-generated = ["*.pb.go", "generated/**"]
+ignore = ["data/stock.csv"]
+generated = ["htmlcov/**"]
 ```
 
-A pattern containing a slash matches the full repo-relative path; one without matches the basename at any depth, so a bare `gen.go` matches wherever it sits. `**` crosses directories, which is why `third_party/**` covers the whole subtree. Same rules as `[code] ignore` — see [`.atomic/atomic.toml`](/reference/atomic-toml).
+With this table in `shop-api`'s `.atomic/atomic.toml`, `data/stock.csv` no longer appears in `scan.md`'s tree. `htmlcov/**` would be coverage output that a test run writes into the repo.
+
+A pattern with a slash matches the full repo-relative path. One without matches the file name at any depth. `**` crosses directories. These are the same rules as `[code] ignore` in [`atomic.toml`](/reference/atomic-toml).
+
+Use `[scan]` to exclude paths. Use the steering file to tell the inferrer something the scan cannot show.
 
 ::: tip Replaces `.signalsignore`
-This used to be a repo-root `.signalsignore` file, one glob per line, with `+` marking a generated path. `atomic update` converts an existing file into `[scan]` and deletes it, and `atomic migrate --repo <path>` does the same on demand. A repo that has not migrated still reads the old file, so nothing breaks in the meantime. Being TOML rather than a bespoke format also means `**` now works, where the old parser needed one pattern per directory level.
+An old repo-root `.signalsignore` still works until you migrate. `atomic update`, or `atomic migrate --repo <path>`, converts it into `[scan]` and deletes it.
 :::
 
-**Use `[scan]`** when a committed path should be excluded from the scan or flagged as generated.
 
-**Use the wiki steering file** to tell the inferrer something it cannot derive from the scan.
+::: tip The CLI verb is `signals`
+The name predates the wiki. `/refresh-wiki` calls it for you.
+:::
+
+
+## Troubleshooting
+
+
+| Symptom | Fix |
+|---------|-----|
+| The inferrer got the framework, domains or commands wrong | Add them to the steering file and refresh. |
+| A generated or vendored directory became a domain | List it under `[scan] ignore` or `generated`, or in the steering file. |
+| A path in a page is plain text, not a link | The path does not exist or its spelling differs. Fix it and re-run `atomic signals linkify`. A link you want removed must be deleted by hand. |
+| Cards are hidden from `git status` | A repo ignore rule is hiding them. The refresh adds negations for the card directory; commit those. Do not commit generated OMP copies that live outside the repo. |

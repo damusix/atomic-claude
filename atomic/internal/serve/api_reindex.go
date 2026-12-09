@@ -163,7 +163,7 @@ func (h *reindexHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer eng.Close()
-		h.registry.finish(member, eng.IndexAll(ctx))
+		h.registry.finish(member, eng.Refresh(ctx))
 	}()
 
 	writeAPIJSON(w, h.registry.get(member))
