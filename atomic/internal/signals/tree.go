@@ -13,21 +13,6 @@ import (
 	"github.com/damusix/atomic-claude/atomic/internal/config"
 )
 
-// matchesSignalsIgnore tests each glob against the full repo-relative path and
-// against the basename, so "gen.go" matches both "gen.go" and "dir/gen.go".
-func matchesSignalsIgnore(rel string, globs []string) bool {
-	base := filepath.Base(rel)
-	for _, glob := range globs {
-		if ok, _ := filepath.Match(glob, rel); ok {
-			return true
-		}
-		if ok, _ := filepath.Match(glob, base); ok {
-			return true
-		}
-	}
-	return false
-}
-
 func itoa(n int) string { return strconv.Itoa(n) }
 
 const defaultMaxDepth = 3
@@ -219,10 +204,11 @@ func scanTreeInternal(root string, opts *Options) (string, map[string]fileMeta, 
 		return "", nil, err
 	}
 
-	if len(excludeGlobs) > 0 {
+	excludeMatcher, _ := config.NewIgnoreMatcher(excludeGlobs)
+	if excludeMatcher.PatternCount() > 0 {
 		kept := files[:0]
 		for _, rel := range files {
-			if !matchesSignalsIgnore(rel, excludeGlobs) {
+			if !excludeMatcher.Match(rel) {
 				kept = append(kept, rel)
 			}
 		}
@@ -270,11 +256,10 @@ func scanTreeInternal(root string, opts *Options) (string, map[string]fileMeta, 
 
 	// One read per non-beyond file yields all four metadata fields at once, and
 	// the cache hands them to the later language pass instead of re-reading.
+	generatedMatcher, _ := config.NewIgnoreMatcher(generatedGlobs)
 	metaCache := make(map[string]fileMeta, len(fileNodeByRel))
 	for rel, node := range fileNodeByRel {
-		if len(generatedGlobs) > 0 && matchesSignalsIgnore(rel, generatedGlobs) {
-			node.generated = true
-		}
+		node.generated = generatedMatcher.Match(rel)
 		if !node.beyond {
 			absPath := filepath.Join(root, filepath.FromSlash(rel))
 			if m, err := readFileMeta(absPath); err == nil {
