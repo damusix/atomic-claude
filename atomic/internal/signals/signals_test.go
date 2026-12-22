@@ -1892,6 +1892,40 @@ func TestSignalsIgnore_MixedPrefixes(t *testing.T) {
 	}
 }
 
+func TestSignalsIgnore_RecursiveGlobs(t *testing.T) {
+	root := makeRepo(t, map[string]string{
+		"fixtures/deep/one.go":   "package fixtures\n",
+		"gen/deep/api/schema.go": "package gen\n",
+		"gen/deep/version.go":    "package gen\n",
+		"notes/hidden.go":        "package notes\n",
+		"notes/visible.go":       "package notes\n",
+		".claude/atomic.toml":    "[scan]\nignore = ['fixtures/**', 'hidden.go']\ngenerated = ['gen/**/schema.go']\n",
+	})
+	out, err := signals.ScanTreeWithOptions(root, &signals.Options{MaxDepth: 5})
+	if err != nil {
+		t.Fatalf("ScanTree: %v", err)
+	}
+	for _, path := range []string{"one.go", "hidden.go"} {
+		if strings.Contains(out, path) {
+			t.Errorf("%s should be excluded:\n%s", path, out)
+		}
+	}
+	for path, wantGenerated := range map[string]bool{"schema.go": true, "version.go": false, "visible.go": false} {
+		found := false
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, path) {
+				found = true
+				if strings.Contains(line, "[generated]") != wantGenerated {
+					t.Errorf("%s generated marker should be %t: %s", path, wantGenerated, line)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s missing from tree:\n%s", path, out)
+		}
+	}
+}
+
 func TestScanWithOptions_ConfigMaxDepthWiring(t *testing.T) {
 	// A zero opts.MaxDepth must pick up output.signals.max_depth from config.
 	root := makeRepo(t, map[string]string{
